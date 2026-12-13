@@ -10,6 +10,8 @@
 
 - **全量回归通过**：`node tools/check-all.mjs`（5 套检查全过，含物品战斗与触屏入口检查）
 - **构建成功**：`dist/index.html`，608.08 kB，可双击运行，无需服务器
+- **GitHub Pages 已上线**：公开仓库 `https://github.com/yyh2003-10/hospital-duty-diary`；站点 `https://yyh2003-10.github.io/hospital-duty-diary/`；自定义域名尚待用户手动绑定
+- Git 分支为 `main`；推送到 `main` 后由 `.github/workflows/deploy.yml` 自动构建和发布
 - 原始单文件保留未动；可回退基线存于 `backup/值班日记-基线-原始.html`（SHA-256 `315F5B6F...E99B`）
 
 ### 运行方式
@@ -28,6 +30,8 @@
 | `值班日记-实习护士动作游戏.html` | 原始单文件，存档留底，未改动 |
 | `index.html` | Vite 开发入口 + 手机/平板触屏物品按钮 |
 | `package.json` / `vite.config.js` | three@0.160.0 + Vite + 单文件打包 |
+| `.github/workflows/deploy.yml` | 推送 `main` 后自动构建并发布到 GitHub Pages |
+| `README.md` | 本地运行与 Pages 首次启用说明 |
 | `src/config.js` | 地图常量 + **房间单一数据源**（6 间房几何与辅助函数） |
 | `src/data.js` | NPC/敌人/任务/对白/事件文案配置表 + **ITEM_DEFS 物品目录** |
 | `src/nav.js` | 导航层：可行走判定、穿墙判定、A* 寻路、自动路点 |
@@ -95,7 +99,7 @@
 5. **测试缓存**：`.playwright-cli` 目录是浏览器测试产物，可手动删除。
 6. **无害报错**：浏览器控制台仅 `favicon.ico 404`，非脚本错误。
 7. **攻防判定**：敌人隔墙且直线距离近时理论上可能触发攻击，但 `blockRoomWallCrossing`/`trimAt` 会限制位置，实测未见异常。
-8. **非 git 仓库**：当前目录未纳入版本控制，暂以 `backup/` 基线文件作为回退凭据。
+8. **公开仓库**：游戏源码和存档的原始 HTML 现对公众可见；Pages 自动发布已启用，自定义域名尚未设置。
 9. **模型资产边界**：主角护士仍由 Three.js 程序化几何组成，沿用现有关节动画；高精度外部模型、NPC 外观统一和更丰富的人体动作尚未完成。
 
 ## 八、下一步建议
@@ -140,3 +144,14 @@
 | `HANDOFF.md` | 更新阶段 6 进度、模型资产边界、构建大小和后续路线 |
 
 **验证**：`npm run build` 成功，`dist/index.html` 608.08 kB；`node tools/check-all.mjs` 的 5 套检查全部通过。
+
+## 十二、本轮改动清单（GitHub Pages 发布）
+
+| 文件/服务 | 变更 |
+|---|---|
+| `.gitignore` | 忽略 `node_modules/`、`dist/`、`.playwright-cli/` 和日志 |
+| `.github/workflows/deploy.yml` | 新增 GitHub Actions Pages 自动构建与发布流程 |
+| `README.md` | 增加本地启动与 Pages 配置说明 |
+| GitHub 仓库 | 创建公开仓库并推送 `main` 初始提交；Pages 源设为 GitHub Actions |
+
+**验证**：Actions 运行成功（构建、上传产物、部署全部通过）；Pages 地址返回 HTTP 200，标题为“值班日记 —— 实习护士动作模拟”。自定义域名需在仓库 **Settings → Pages → Custom domain** 手动设置，并按域名服务商与 GitHub 提示配置 DNS。
