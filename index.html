@@ -32,7 +32,7 @@
       <div class="bar"><div class="fill" id="hpfill"></div><span class="tag">体力</span></div>
       <div class="bar"><div class="fill" id="ragefill"></div><span class="tag">怒气</span></div>
       <div class="bar"><div class="fill" id="stafill"></div><span class="tag">奔跑</span></div>
-      <div id="rageHint">⚡ 怒气已满 —— 灭火器就绪！</div>
+      <div id="rageHint">⚡ 怒气已满 —— 第三下重击 / K 喷射！</div>
     </div>
   </div>
   <div id="labels"></div>
@@ -46,17 +46,11 @@
     <div id="joyZone">
       <div id="joyBase"></div>
       <div id="joyKnob"></div>
-      <div class="joyLabel">移动</div>
+      <div class="joyLabel">外圈奔跑</div>
     </div>
     <div class="tbtn" id="btnAtk"><span class="em">👊</span><span class="lbl">拍击</span></div>
     <div class="tbtn" id="btnSpray"><span class="em">🧯</span><span class="lbl">灭火</span></div>
-    <div class="tbtn" id="btnRun"><span class="em">👟</span><span class="lbl">奔跑</span></div>
-    <div class="tbtn" id="btnAct"><span class="em">🩺</span><span class="lbl">护理</span></div>
-    <div class="tbtn utility" id="btnPickup"><span class="em">✋</span><span class="lbl">拾取</span></div>
-    <div class="tbtn utility" id="btnItemUse"><span class="em">🎒</span><span class="lbl">使用</span></div>
-    <div class="tbtn utility" id="btnItemDrop"><span class="em">↘</span><span class="lbl">丢下</span></div>
-    <div class="tbtn" id="btnInteract"><span class="em">💬</span><span class="lbl">交谈</span></div>
-    <div class="tbtn" id="btnIncident"><span class="em">🚨</span><span class="lbl">突发</span></div>
+    <div class="tbtn" id="btnInteract"><span class="em">💬</span><span class="lbl">互动</span></div>
   </div>
 
   <!-- 剧情对话 -->
@@ -90,20 +84,16 @@
       <div><b>E</b> 按住进行护理操作</div>
       <div><b>F</b> 与附近 NPC 交谈</div>
       <div><b>T</b> 触发突发事件（自由活动）</div>
-      <div><b>左键 / J</b> 安抚闹事者（三连）</div>
-      <div><b>右键 / K</b> 灭火器（怒气满时）</div>
+      <div><b>左键 / J</b> 三连安抚 · 第三下灭火器重击</div>
+      <div><b>右键 / K</b> 灭火器喷射（怒气满时）</div>
       <div><b>G / Q / X</b> 拾取 / 使用 / 丢下物品</div>
       <div><b>Shift</b> 奔跑 · <b>P</b> 暂停</div>
     </div>
     <div class="ctrls" id="ctrlsTouch" style="display:none">
-      <div><b>左侧摇杆</b> 移动</div>
-      <div><b>右侧滑动</b> 转动视角</div>
-      <div><b>🩺 互动</b> 按住完成护理操作</div>
-      <div><b>💬 交谈</b> 与附近 NPC 交谈</div>
-      <div><b>👊 拍击</b> 安抚闹事者</div>
-      <div><b>🧯 灭火</b> 怒气满时点亮</div>
-      <div><b>✋ 拾取 · 🎒 使用 · ↘ 丢下</b> 场景物品</div>
-      <div><b>👟 奔跑</b> 按住加速</div>
+      <div><b>左侧摇杆 / 右侧滑动</b> 移动 / 转动视角；推至外圈奔跑</div>
+      <div><b>💬 情境键</b> 点按互动或拾取/使用 · 护理时按住 · 持物长按丢下</div>
+      <div><b>👊 拍击</b> 安抚闹事者 · 空闲时长按情境键触发突发</div>
+      <div><b>🧯 灭火</b> 怒气满时出现</div>
     </div>
     <div class="startActions"><button class="btn" id="btnStart">开始实习</button><button class="btn alt" id="btnSandbox">自由活动</button></div>
     <div class="tip" id="ctrlTip">自由探索病区、与 NPC 交谈，或按 T 触发突发事件<br>也可以进入实习任务体验完整剧情</div>
