@@ -36,6 +36,12 @@ jobs:
       - name: Build site
         run: npm run build
 
+      - name: Install browser for smoke test
+        run: npx playwright-core install chromium --with-deps
+
+      - name: Run full check and smoke test
+        run: npm run test
+
       - name: Set up GitHub Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
 

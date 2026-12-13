@@ -20,9 +20,16 @@ ok('基线行数=3342(+末尾空段)', orig.length === 3342 || orig.length === 3
 for (const f of ['src/config.js','src/data.js','src/main.js','index.html','dist/index.html'])
   ok('存在 ' + f, fs.existsSync(root + '/' + f));
 
-// 3. 逐行等价性：main.js 逻辑代码 = 原文件抽取后，仅允许 config 常量改动
+// 3. 逐行等价性：检查未迁移、未列入阶段性功能改动的原始逻辑是否仍保留
 const extractedSet = new Set();
-for (const [a,b] of [[1798,1811],[1813,1833],[2310,2314],[2439,2445],[2707,2716],[2718,2774]])
+for (const [a,b] of [
+  [1798,1811],[1813,1833],[2310,2314],[2439,2445],[2707,2716],[2718,2774],
+  // The player/combat models now use a pivot and a shaped torso instead of the prototype geometry.
+  [1318,1318],[1328,1328],[1333,1333],[1400,1400],[1402,1402],
+  // Stage 1 combat slice deliberately replaces these prototype poses and impact reactions.
+  [2078,2095],[2207,2212],[2254,2254],[2272,2272],[2361,2361],
+  [2513,2513],[2530,2530],[2567,2571],[2610,2625],[2653,2653],
+])
   for (let i=a;i<=b;i++) extractedSet.add(i);
 const origGame = [];
 for (let i=328;i<=3337;i++) if (!extractedSet.has(i)) origGame.push(orig[i-1]);

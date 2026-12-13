@@ -267,12 +267,12 @@ const AudioSys = {
     } catch (e) {}
   },
   // 打击：低频身体音 + 中频摩擦音；金属武器再叠一层高频回响
-  hit(power = 1, kind = 'fist') {
+  hit(power = 1, kind = 'fist', pan = 0) {
     const p = clamp(power, 0.4, 2);
-    this.blip(96 + p * 26, 0.1, 'sine', 0.26 * p, -46);
-    this.noise(0.055, 0.2 * p, rand(680, 980), 0.9);
-    if (kind === 'metal') { this.blip(rand(1150, 1480), 0.14, 'square', 0.07, -520); this.noise(0.16, 0.13 * p, 2600, 0.5); }
-    if (kind === 'heavy') { this.blip(64, 0.24, 'sine', 0.34, -26); this.noise(0.14, 0.2, 260, 0.7); }
+    this.blip(96 + p * 26, 0.1, 'sine', 0.26 * p, -46, pan);
+    this.noise(0.055, 0.2 * p, rand(680, 980), 0.9, pan);
+    if (kind === 'metal') { this.blip(rand(1150, 1480), 0.14, 'square', 0.07, -520, pan); this.noise(0.16, 0.13 * p, 2600, 0.5, pan); }
+    if (kind === 'heavy') { this.blip(64, 0.24, 'sine', 0.34, -26, pan); this.noise(0.14, 0.2, 260, 0.7, pan); }
   },
   punch(power = 1) { this.hit(power * 0.9, 'fist'); },
   weaponSwing(kind = 'metal') {
@@ -293,9 +293,9 @@ const AudioSys = {
     this.blip(run ? 92 : 74, 0.05, 'sine', 0.03, -18);
   },
   whoosh(pan = 0) { this.noise(0.16, 0.1, rand(1600, 2200), 0.5, pan); },
-  thud() { this.blip(64, 0.24, 'sine', 0.42, -26); this.noise(0.16, 0.2, 280, 0.7); },
+  thud(pan = 0) { this.blip(64, 0.24, 'sine', 0.42, -26, pan); this.noise(0.16, 0.2, 280, 0.7, pan); },
   block() { this.blip(1180, 0.09, 'square', 0.09); this.blip(1720, 0.07, 'triangle', 0.05); this.noise(0.08, 0.08, 2200, 0.7); },
-  hurt() { this.blip(170, 0.16, 'sawtooth', 0.2, -70); this.noise(0.1, 0.12, 400); this.blip(62, 0.18, 'sine', 0.22, -18); },
+  hurt(pan = 0) { this.blip(170, 0.16, 'sawtooth', 0.2, -70, pan); this.noise(0.1, 0.12, 400, 1, pan); this.blip(62, 0.18, 'sine', 0.22, -18, pan); },
   pickup() { this.blip(620, 0.08, 'triangle', 0.12, 180); },
   refill() { this.blip(420, 0.09, 'triangle', 0.09, 220); this.blip(640, 0.12, 'sine', 0.07, 160); },
   empty() { this.noise(0.22, 0.12, 500, 0.8); this.blip(150, 0.24, 'sawtooth', 0.1, -60); },
@@ -567,7 +567,7 @@ function pickupNearbyItem() {
   item.refillT = 0;
   item.inFlight = false;
   item.mesh.visible = true;
-  player.rig.armR.add(item.mesh);
+  player.rig.elbowR.add(item.mesh);
   item.mesh.position.set(0, -0.27, 0.16);
   item.mesh.rotation.set(Math.PI / 2, 0, 0);
   item.mesh.scale.setScalar(item.def.effect.kind === 'stun' || item.def.effect.kind === 'special' ? 1 : item.def.effect.kind === 'throw' ? 1.5 : 2.2);
@@ -1214,10 +1214,10 @@ function updateStarFx(dt) {
 /* ---------------- 武器打击特效（阶段 8，精简版） ---------------- */
 // 思路：一张配色表 + 四件现成工具，不另做粒子/环/电弧三套池子。
 //   命中粒子  -> 已有的 puffs 点系统（emit，单色，武器色走 fxTint 染色敌人）
-//   命中标记  -> 已有的 starFlash 小星星（按武器放大）
+//   命中标记  -> 角色受击闪色、短停顿与武器材质反馈
 //   挥击刀光  -> 8 个平面池 slashPool（唯一保留的新池，挥击方向感靠它）
 //   强命中闪光 -> 3 盏点光池 flashPool（只给艾棒/除颤等强武器）
-// 每件武器只差：配色（染色/粒子色）、星星大小、要不要闪光、音效。
+// 每件武器只差：配色、是否有短闪光和音效。
 // 药丸是回血道具，挥击不走武器命中特效（shape=pill 不在表里，自然走通用星星）。
 const WEAPON_FX = {
   syringe:      { color: 0x6fd2ff, big: false, light: null,      sfx: 'stab' },
@@ -1285,12 +1285,10 @@ function updateWeaponFx(dt) {
   }
 }
 
-// 一次命中：大粉尘 + 小星星 + 强武器加闪光。粒子颜色统一（puffs 单色），
-// 武器区分靠敌人染色 tint、星星大小和闪光，这比每件武器一色粒子更省、也更清楚。
+// 武器命中用受击染色、少量粉尘和材质闪光，避免卡通星星遮住身体反应。
 function spawnWeaponHitFx(shape, pos) {
   const conf = weaponFx(shape);
   if (!conf) return;
-  starFlash(pos.clone().add(new THREE.Vector3(0, 0.15, 0)), conf.big);
   if (conf.light) fxLight(pos, conf.light, conf.big ? 16 : 9);
 }
 
@@ -1675,6 +1673,14 @@ function makeHair(headG, style, hairColor) {
 function buildCharacter(role) {
   const root = new THREE.Group();
   const rig = { root, role, mats: [], baseY: 0 };
+  // Keep the authored pose unchanged while giving combat falls a hip pivot.
+  const pose = new THREE.Group();
+  const body = new THREE.Group();
+  pose.position.y = 0.96;
+  body.position.y = -0.96;
+  pose.add(body);
+  root.add(pose);
+  rig.pose = pose;
   const C = {}; // 配色
 
   const isNurse = role === 'nurse' || role === 'playerNurse';
@@ -1725,7 +1731,7 @@ function buildCharacter(role) {
         knee.add(stripe);
       }
     }
-    root.add(hip);
+    body.add(hip);
     rig[side < 0 ? 'legL' : 'legR'] = hip;
     rig[side < 0 ? 'kneeL' : 'kneeR'] = knee;
   }
@@ -1735,12 +1741,12 @@ function buildCharacter(role) {
   pelvis.position.y = 0.98;
   pelvis.scale.set(isPlayerNurse ? 1.04 : 1, isPlayerNurse ? 0.74 : 0.72, isPlayerNurse ? 0.8 : 0.75);
   pelvis.castShadow = true;
-  root.add(pelvis);
+  body.add(pelvis);
 
   /* ---- 上半身（腰部枢轴，可扭转） ---- */
   const upper = new THREE.Group();
   upper.position.y = 1.02;
-  root.add(upper);
+  body.add(upper);
   rig.upper = upper;
 
   if (isNurse) {
@@ -1876,9 +1882,18 @@ function buildCharacter(role) {
     const torsoMat = M(jacketC, { roughness: 0.88 });
     rig.mats.push(torsoMat);
     const w = role === 'boss' ? 1.3 : 1;
-    const torso = new THREE.Mesh(new THREE.SphereGeometry(0.245, 14, 12), torsoMat);
+    const torsoGeometry = role === 'family'
+      ? new THREE.LatheGeometry([
+          new THREE.Vector2(0.16, -0.10), new THREE.Vector2(0.18, -0.06),
+          new THREE.Vector2(0.19, 0.05), new THREE.Vector2(0.17, 0.16),
+          new THREE.Vector2(0.175, 0.30), new THREE.Vector2(0.215, 0.42),
+          new THREE.Vector2(0.22, 0.47), new THREE.Vector2(0.17, 0.52),
+          new THREE.Vector2(0.075, 0.55),
+        ], 20)
+      : new THREE.SphereGeometry(0.245, 14, 12);
+    const torso = new THREE.Mesh(torsoGeometry, torsoMat);
     torso.position.y = 0.22;
-    torso.scale.set(0.85 * w, 1.28, 0.62 * (role === 'boss' ? 0.95 : 0.72));
+    torso.scale.set(0.85 * w, role === 'family' ? 1 : 1.28, 0.62 * (role === 'boss' ? 0.95 : 0.72));
     torso.castShadow = true;
     upper.add(torso);
     rig.torso = torso;
@@ -2281,6 +2296,28 @@ function buildCharacter(role) {
   root.add(koG);
   rig.koStars = koG;
 
+  if (['family', 'drunk', 'chief', 'boss'].includes(role)) {
+    const warning = new THREE.Shape();
+    warning.moveTo(0, 0);
+    for (let i = 0; i <= 24; i++) {
+      const a = -0.9 + (1.8 * i / 24);
+      warning.lineTo(Math.sin(a) * 1.78, Math.cos(a) * 1.78);
+    }
+    warning.closePath();
+    const warningGeo = new THREE.ShapeGeometry(warning);
+    warningGeo.rotateX(Math.PI / 2);
+    const warningMat = new THREE.MeshBasicMaterial({
+      color: 0xd84434, transparent: true, opacity: 0.22,
+      depthWrite: false, side: THREE.DoubleSide,
+    });
+    const attackTell = new THREE.Mesh(warningGeo, warningMat);
+    attackTell.position.y = 0.025;
+    attackTell.visible = false;
+    attackTell.renderOrder = 2;
+    root.add(attackTell);
+    rig.attackTell = attackTell;
+  }
+
   return rig;
 }
 
@@ -2295,6 +2332,8 @@ function animWalk(rig, phase, amp = 1, armAmp = 1) {
   rig.armR.rotation.x = s * 0.38 * amp * armAmp;
   rig.armL.rotation.z = 0.1 * armAmp;
   rig.armR.rotation.z = -0.1 * armAmp;
+  rig.elbowL.rotation.x = lerp(rig.elbowL.rotation.x, -0.22, 0.18);
+  rig.elbowR.rotation.x = lerp(rig.elbowR.rotation.x, -0.22, 0.18);
   rig.root.position.y = rig.baseY + Math.abs(c) * 0.05 * amp;
   rig.upper.rotation.z = s * 0.05 * amp;
   rig.upper.rotation.y = lerp(rig.upper.rotation.y, 0, 0.15);
@@ -2310,10 +2349,28 @@ function animIdle(rig, t) {
   rig.armR.rotation.x = lerp(rig.armR.rotation.x, -b, 0.18);
   rig.armL.rotation.z = lerp(rig.armL.rotation.z, 0.12, 0.15);
   rig.armR.rotation.z = lerp(rig.armR.rotation.z, -0.12, 0.15);
+  rig.elbowL.rotation.x = lerp(rig.elbowL.rotation.x, -0.22, 0.16);
+  rig.elbowR.rotation.x = lerp(rig.elbowR.rotation.x, -0.22, 0.16);
   rig.upper.rotation.z = lerp(rig.upper.rotation.z, b * 0.2, 0.15);
   rig.upper.rotation.y = lerp(rig.upper.rotation.y, 0, 0.15);
   rig.root.position.y = lerp(rig.root.position.y, rig.baseY, 0.2);
   if (rig.hair?.pony) rig.hair.pony.rotation.z = lerp(rig.hair.pony.rotation.z, Math.sin(t * 1.5) * 0.025, 0.12);
+}
+function animGuard(rig, t) {
+  const breath = Math.sin(t * 2.1) * 0.025;
+  rig.armL.rotation.x = lerp(rig.armL.rotation.x, -0.52 + breath, 0.16);
+  rig.armR.rotation.x = lerp(rig.armR.rotation.x, -0.72 - breath, 0.16);
+  rig.armL.rotation.z = lerp(rig.armL.rotation.z, 0.2, 0.16);
+  rig.armR.rotation.z = lerp(rig.armR.rotation.z, -0.24, 0.16);
+  rig.elbowL.rotation.x = lerp(rig.elbowL.rotation.x, -0.62, 0.16);
+  rig.elbowR.rotation.x = lerp(rig.elbowR.rotation.x, -0.72, 0.16);
+  rig.legL.rotation.x = lerp(rig.legL.rotation.x, -0.06, 0.16);
+  rig.legR.rotation.x = lerp(rig.legR.rotation.x, 0.1, 0.16);
+  rig.kneeL.rotation.x = lerp(rig.kneeL.rotation.x, -0.12, 0.16);
+  rig.kneeR.rotation.x = lerp(rig.kneeR.rotation.x, -0.18, 0.16);
+  rig.upper.rotation.x = lerp(rig.upper.rotation.x, -0.035, 0.16);
+  rig.upper.rotation.y = lerp(rig.upper.rotation.y, 0, 0.16);
+  rig.upper.rotation.z = lerp(rig.upper.rotation.z, breath * 0.5, 0.16);
 }
 
 /* ---------------- UI ---------------- */
@@ -2673,6 +2730,11 @@ function initPlayer() {
   scene.add(rig.root);
 }
 function playerForward() { return new THREE.Vector3(Math.sin(player.yaw), 0, Math.cos(player.yaw)); }
+function soundPanAt(pos) {
+  const dx = pos.x - player.pos.x, dz = pos.z - player.pos.z;
+  if (Math.abs(dx) + Math.abs(dz) < 0.001) return 0;
+  return clamp(Math.sin(angleDiff(camYaw, Math.atan2(dx, dz))), -0.88, 0.88);
+}
 
 function tryAttack() {
   if (player.state !== 'normal' && player.state !== 'attack') return;
@@ -2699,36 +2761,59 @@ function playerAttackUpdate(dt) {
   const p = player;
   p.attackT += dt;
   const step = p.attackStep;
-  const hitAt = 0.14, end = 0.34;
+  const hitAt = 0.24, hitWindow = 0.13, end = 0.68;
   const t = p.attackT;
   const r = p.rig;
-  // 蓄力 → 挥臂 → 收招（躯干扭转）
-  // 三连：右勾 → 左勾 → 灭火器重击（双手，带前冲）
+  // 蓄势 → 重心转移 → 挥击 → 收势；第三击使用双手重击。
   const smashHit = step === 2;
+  const side = step === 1 ? -1 : 1;
   const arm = step === 1 ? r.armL : r.armR;
+  const supportArm = step === 1 ? r.armR : r.armL;
+  const elbow = step === 1 ? r.elbowL : r.elbowR;
+  const supportElbow = step === 1 ? r.elbowR : r.elbowL;
   if (t < hitAt) {
-    arm.rotation.x = lerp(arm.rotation.x, smashHit ? -2.8 : -2.5, 0.5);
-    r.upper.rotation.y = lerp(r.upper.rotation.y, smashHit ? 0.55 : 0.42, 0.35);
-    if (smashHit) r.armL.rotation.x = lerp(r.armL.rotation.x, -2.6, 0.5);
-    else if (step > 0) r.armL.rotation.x = lerp(r.armL.rotation.x, -1.6 + step * 0.4, 0.4);
-  } else if (t < hitAt + 0.09) {
-    arm.rotation.x = lerp(arm.rotation.x, smashHit ? 1.05 : 0.85, 0.7);
-    r.upper.rotation.y = lerp(r.upper.rotation.y, -0.38, 0.6);
-    if (!p.attackHitDone) {
-      p.attackHitDone = true;
-      const f = playerForward();
-      const from = p.pos.clone();
-      p.pos.addScaledVector(f, smashHit ? 0.3 : 0.16); // 命中瞬间前冲，增强打击感
-      blockRoomWallCrossing(p.pos, from, p.pos);
-      // 手持武器时出刀光（没打中也看得到）
-      const held = p.equippedItem && p.equippedItem.def;
-      if (held && held.swing) weaponTrail(held.shape, p.yaw, held.swing.range);
-      doPlayerHit(step);
-    }
+    const load = Math.min(1, t / hitAt);
+    arm.rotation.x = lerp(arm.rotation.x, smashHit ? -2.7 : -2.35, 0.18 + load * 0.12);
+    arm.rotation.z = lerp(arm.rotation.z, side * 0.2, 0.14);
+    elbow.rotation.x = lerp(elbow.rotation.x, smashHit ? -0.95 : -0.78, 0.16);
+    supportArm.rotation.x = lerp(supportArm.rotation.x, smashHit ? -2.35 : -0.65, 0.16);
+    supportElbow.rotation.x = lerp(supportElbow.rotation.x, -0.72, 0.16);
+    r.upper.rotation.y = lerp(r.upper.rotation.y, side * (smashHit ? 0.5 : 0.38), 0.16);
+    r.upper.rotation.x = lerp(r.upper.rotation.x, -0.08, 0.16);
+    r.legL.rotation.x = lerp(r.legL.rotation.x, -0.12, 0.14);
+    r.legR.rotation.x = lerp(r.legR.rotation.x, 0.18, 0.14);
+    r.kneeR.rotation.x = lerp(r.kneeR.rotation.x, -0.24, 0.14);
+  } else if (t < hitAt + hitWindow) {
+    const strike = Math.min(1, (t - hitAt) / hitWindow);
+    arm.rotation.x = lerp(arm.rotation.x, smashHit ? 0.95 : 0.82, 0.55 + strike * 0.2);
+    arm.rotation.z = lerp(arm.rotation.z, -side * 0.12, 0.42);
+    elbow.rotation.x = lerp(elbow.rotation.x, -0.28, 0.4);
+    supportArm.rotation.x = lerp(supportArm.rotation.x, -0.82, 0.28);
+    supportElbow.rotation.x = lerp(supportElbow.rotation.x, -0.55, 0.28);
+    r.upper.rotation.y = lerp(r.upper.rotation.y, -side * 0.4, 0.42);
+    r.upper.rotation.x = lerp(r.upper.rotation.x, 0.06, 0.38);
   } else {
-    arm.rotation.x = lerp(arm.rotation.x, 0, 0.22);
-    if (smashHit) r.armL.rotation.x = lerp(r.armL.rotation.x, 0, 0.22);
-    r.upper.rotation.y = lerp(r.upper.rotation.y, 0, 0.2);
+    const recover = Math.min(1, (t - hitAt - hitWindow) / (end - hitAt - hitWindow));
+    arm.rotation.x = lerp(arm.rotation.x, -0.16, 0.12 + recover * 0.12);
+    arm.rotation.z = lerp(arm.rotation.z, side * 0.08, 0.16);
+    elbow.rotation.x = lerp(elbow.rotation.x, -0.3, 0.16);
+    supportArm.rotation.x = lerp(supportArm.rotation.x, -0.48, 0.16);
+    supportElbow.rotation.x = lerp(supportElbow.rotation.x, -0.48, 0.16);
+    r.upper.rotation.y = lerp(r.upper.rotation.y, 0, 0.16);
+    r.upper.rotation.x = lerp(r.upper.rotation.x, 0, 0.16);
+    r.legL.rotation.x = lerp(r.legL.rotation.x, 0, 0.14);
+    r.legR.rotation.x = lerp(r.legR.rotation.x, 0, 0.14);
+    r.kneeR.rotation.x = lerp(r.kneeR.rotation.x, -0.08, 0.14);
+  }
+  if (!p.attackHitDone && t >= hitAt) {
+    p.attackHitDone = true;
+    const f = playerForward();
+    const from = p.pos.clone();
+    p.pos.addScaledVector(f, smashHit ? 0.22 : 0.12);
+    blockRoomWallCrossing(p.pos, from, p.pos);
+    const held = p.equippedItem && p.equippedItem.def;
+    if (held && held.swing) weaponTrail(held.shape, p.yaw, held.swing.range);
+    doPlayerHit(step);
   }
   if (t >= end) {
     if (p.attackQueued && step < 2) {
@@ -2765,6 +2850,7 @@ function doPlayerHit(step) {
   const dmg = Math.round((rageSmash ? 52 : baseDmg) * comboScale);
   const knock = (w ? w.knockback : STEP_KNOCK[step]) * (rageSmash ? 1.15 : 1);
   let hitAny = false;
+  let soundTarget = null;
   for (const e of enemies) {
     if (e.dead) continue;
     const d = e.pos.clone().sub(player.pos);
@@ -2774,6 +2860,7 @@ function doPlayerHit(step) {
     const ang = Math.abs(angleDiff(player.yaw, Math.atan2(d.x, d.z)));
     if (ang > arc) continue;
     hitAny = true;
+    if (!soundTarget) soundTarget = e;
     hitEnemy(e, dmg, f, knock, heavy, false, w ? Object.assign({}, w, { shape: (player.equippedItem && player.equippedItem.def.shape) || null }) : null);
     if (w) applyWeaponOnHit(e, w, f);
   }
@@ -2783,18 +2870,19 @@ function doPlayerHit(step) {
     const dist = d.length();
     if (dist > range + 0.42 || Math.abs(angleDiff(player.yaw, Math.atan2(d.x, d.z))) > arc) continue;
     hitAny = true;
+    if (!soundTarget) soundTarget = npc;
     hitAmbientNPC(npc, f, dmg, knock);
   }
   if (hitAny) {
     player.combo++;
     player.comboT = 3;
     player.maxCombo = Math.max(player.maxCombo, player.combo);
-    AudioSys.hit((w || rageSmash) ? 1.4 : (heavy ? 1.2 : 1), kind);
+    AudioSys.hit((w || rageSmash) ? 1.4 : (heavy ? 1.2 : 1), kind, soundTarget ? soundPanAt(soundTarget.pos) : 0);
     AudioSys.combo(player.combo);
     if (heavy) AudioSys.finisher();
     addRage(w ? 12 : 8);
     shake(0.5 + step * 0.4 + ((w || rageSmash) ? 0.3 : 0));
-    hitStop((w || rageSmash) ? 0.085 : (heavy ? 0.07 : 0.035));
+    hitStop((w || rageSmash) ? 0.11 : (heavy ? 0.095 : 0.055));
     if (heavy) game.fovKick = (w || rageSmash) ? 7 : 5;
     if (rageSmash) {
       player.rage = Math.max(0, player.rage - 40);
@@ -2866,13 +2954,13 @@ function playerSprayUpdate(dt) {
   }
 }
 
-function hurtPlayer(dmg, fromDir) {
+function hurtPlayer(dmg, fromDir, pan = 0) {
   if (player.invulnT > 0 || game.state !== 'playing') return;
   player.hp -= dmg;
   player.invulnT = 0.35;
   if (player.combo >= 3) centerPopup('连击中断', 'small', 600);
   player.combo = 0;
-  AudioSys.hurt();
+  AudioSys.hurt(pan);
   shake(1.4);
   ui.vignette.style.opacity = 0.65;
   if (fromDir) player.pos.addScaledVector(fromDir, 0.5);
@@ -2914,7 +3002,7 @@ function updatePlayer(dt) {
   p.moving = moveLen > 0.06;
 
   let speed = wantRun ? 6.6 : 4.3;
-  if (p.state === 'attack') speed *= (p.attackHitDone ? 0.45 : 0.12);
+  if (p.state === 'attack') speed *= (p.attackHitDone ? 0.45 : 0.3);
   if (p.state === 'spray') speed *= 0.4;
   if (p.stunT > 0) speed = 0;
   speed *= moveLen; // 摇杆模拟量控制步速
@@ -2932,7 +3020,8 @@ function updatePlayer(dt) {
     p.walkPhase += dt * speed * 2.2;
     animWalk(p.rig, p.walkPhase, wantRun ? 1.15 : 0.9, armAmp);
   } else if (p.state === 'normal') {
-    animIdle(p.rig, performance.now() / 1000);
+    if (nearestEnemy(5)) animGuard(p.rig, performance.now() / 1000);
+    else animIdle(p.rig, performance.now() / 1000);
   }
 
   // 脚步声：走路与奔跑节奏不同
@@ -3041,7 +3130,7 @@ function hitAmbientNPC(npc, dir, dmg, knock) {
   npc.fearT = 3.2;
   npc.waitT = 0;
   npc.pos.addScaledVector(dir, Math.min(0.65, knock * 0.08));
-  AudioSys.hurt();
+  AudioSys.hurt(soundPanAt(npc.pos));
   remember(npc.brain, 'hit', game.time, '被玩家攻击');
   // 目击传播：附近其他 NPC 记住此事并进入恐惧
   for (const other of ambientNpcs) {
@@ -3156,6 +3245,7 @@ function spawnEnemy(type, pos) {
   const def = ENEMY_DEFS[type];
   const rig = buildCharacter(type === 'chief' ? 'chief' : type === 'boss' ? 'boss' : type === 'drunk' ? 'drunk' : 'family');
   rig.root.scale.setScalar(def.scale);
+  if (rig.attackTell) rig.attackTell.scale.setScalar((def.attackRange + 0.5) / (1.78 * def.scale));
   const name = type === 'family' ? FAMILY_NAMES[randInt(0, FAMILY_NAMES.length - 1)] : { chief: '难缠患者', boss: '医闹头目', drunk: '醉酒闹事者' }[type];
   const e = {
     type, def, name, rig,
@@ -3168,6 +3258,7 @@ function spawnEnemy(type, pos) {
     wobblePhase: rand(0, TAU),
     blockFlash: 0, flash: 0,
     slowT: 0, burnT: 0, burnTickT: 0,
+    knockdownCd: 0,
     chargeCd: 5, chargeState: null, chargeDir: new THREE.Vector3(),
     radius: def.radius,
     label: null, barFill: null,
@@ -3273,6 +3364,7 @@ function startSandboxIncident() {
 
 function hitEnemy(e, dmg, dir, knock, heavy = false, fromSpray = false, weaponEffect = null) {
   if (e.dead) return;
+  const wasDown = e.state === 'down' || e.state === 'getup';
   const vfxShape = weaponEffect && weaponEffect.shape;
   if (vfxShape && weaponFx(vfxShape)) { e.fxTint = weaponFx(vfxShape).color; e.fxTintT = 0.16; }
   // 重击会破防：第三下与武器挥击无视难缠患者的格挡；手术刀突刺(pierce)也直接破防
@@ -3295,13 +3387,7 @@ function hitEnemy(e, dmg, dir, knock, heavy = false, fromSpray = false, weaponEf
   // 粉尘 + 星星迸射
   const hp = e.pos.clone().setY(1.3 * e.def.scale).addScaledVector(dir, -0.3);
   for (let i = 0; i < 6; i++) emit(puffs, hp, dir.clone().multiplyScalar(-1), rand(1.5, 3), 0.9, rand(0.2, 0.4));
-  if (vfxShape) {
-    // 武器命中：只放本武器星星/闪光，不再碰通用星星（旧写法会把同帧别的星星一起藏掉）
-    spawnWeaponHitFx(vfxShape, hp);
-  } else {
-    starFlash(hp.clone().add(new THREE.Vector3(0, 0.15, 0)), heavy);
-    if (heavy) starFlash(hp.clone().addScaledVector(dir, -0.22), true);
-  }
+  if (vfxShape) spawnWeaponHitFx(vfxShape, hp);
   scorePopup('-' + dmg, hp.clone().add(new THREE.Vector3(0, 0.3, 0)), heavy ? 'crit' : 'dmg');
   if (e.hp <= 0) {
     killEnemy(e, dir);
@@ -3310,6 +3396,16 @@ function hitEnemy(e, dmg, dir, knock, heavy = false, fromSpray = false, weaponEf
     e.stateT = heavy ? 0.5 : 0.22;
     if (heavy) e.stateT = 0.55;
     e.chargeState = null;
+    if (wasDown) {
+      e.state = 'down';
+      e.stateT = 0.78;
+    } else if (heavy && e.knockdownCd <= 0) {
+      e.state = 'down';
+      e.stateT = 0.92;
+      e.knockdownCd = 3.8;
+      e.rig.koStars.visible = false;
+      AudioSys.thud(soundPanAt(e.pos));
+    }
   }
 }
 
@@ -3319,7 +3415,7 @@ function killEnemy(e, dir) {
   e.state = 'down';
   e.stateT = 0;
   e.knock.addScaledVector(dir, 5);
-  AudioSys.thud();
+  AudioSys.thud(soundPanAt(e.pos));
   AudioSys.ding(rand(700, 900));
   for (let i = 0; i < 12; i++) emit(downPuffs, e.pos.clone().setY(0.5), new THREE.Vector3(rand(-1, 1), rand(0.5, 2), rand(-1, 1)), rand(1, 2.5), 0.5, rand(0.4, 0.8), 2);
   game.score += e.def.score;
@@ -3378,11 +3474,10 @@ function updateEnemies(dt) {
       e.stateT += dt;
       const k = Math.min(1, e.stateT / 0.32);
       const kk = 1 - Math.pow(1 - k, 3);
-      r.root.rotation.x = -1.52 * kk;
-      r.root.position.y = 0.12 * kk + Math.sin(Math.min(1, k * 1.3) * Math.PI) * 0.12;
-      r.koStars.visible = true;
-      r.koStars.rotation.y += dt * 5;
-      r.koStars.position.y = 2.15 + Math.sin(game.time * 3) * 0.03;
+      r.pose.rotation.x = -1.28 * kk;
+      r.root.position.y = 0.015 + Math.sin(Math.min(1, k * 1.3) * Math.PI) * 0.035;
+      r.koStars.visible = false;
+      if (r.attackTell) r.attackTell.visible = false;
       continue;
     }
 
@@ -3420,11 +3515,17 @@ function updateEnemies(dt) {
 
     e.cdT -= dt;
     e.stateT -= dt;
+    e.knockdownCd = Math.max(0, e.knockdownCd - dt);
     // 受击侧倾：快速偏转后回正
     if (e.lean) {
-      r.root.rotation.z = e.lean;
+      r.pose.rotation.z = e.lean;
       e.lean *= Math.max(0, 1 - dt * 9);
-      if (Math.abs(e.lean) < 0.01) { e.lean = 0; r.root.rotation.z = 0; }
+      if (Math.abs(e.lean) < 0.01) { e.lean = 0; r.pose.rotation.z = 0; }
+    }
+    if (r.attackTell) {
+      const warn = e.state === 'windup';
+      r.attackTell.visible = warn;
+      if (warn) r.attackTell.material.opacity = 0.14 + (0.5 + 0.5 * Math.sin(game.time * 14)) * 0.2;
     }
 
     switch (e.state) {
@@ -3439,11 +3540,12 @@ function updateEnemies(dt) {
         }
         e.pos.addScaledVector(dir, spd * dt);
         e.walkPhase += dt * spd * 2.4;
+        r.pose.rotation.x = lerp(r.pose.rotation.x, 0, 0.14);
         r.upper.rotation.x = lerp(r.upper.rotation.x, 0, 0.2);
         animWalk(r, e.walkPhase, e.def.wobble ? 1.25 : 1);
         if (dist < e.def.attackRange + 0.2 && e.cdT <= 0) {
           e.state = 'windup'; e.stateT = e.def.windup;
-          AudioSys.blip(320, 0.16, 'square', 0.045, 140); // 出手前的提示音
+          AudioSys.blip(320, 0.16, 'square', 0.055, 140, soundPanAt(e.pos)); // 出手前的方向提示音
         }
         if (e.def.charge) {
           e.chargeCd -= dt;
@@ -3457,22 +3559,30 @@ function updateEnemies(dt) {
       }
       case 'windup': {
         e.yaw = Math.atan2(dir.x, dir.z);
-        r.armR.rotation.x = lerp(r.armR.rotation.x, -2.6, 0.35);
-        r.upper.rotation.y = lerp(r.upper.rotation.y, 0.4, 0.3);
+        r.armR.rotation.x = lerp(r.armR.rotation.x, -2.05, 0.2);
+        r.elbowR.rotation.x = lerp(r.elbowR.rotation.x, -0.9, 0.2);
+        r.armL.rotation.x = lerp(r.armL.rotation.x, -0.55, 0.16);
+        r.elbowL.rotation.x = lerp(r.elbowL.rotation.x, -0.58, 0.16);
+        r.upper.rotation.y = lerp(r.upper.rotation.y, 0.3, 0.18);
+        r.upper.rotation.x = lerp(r.upper.rotation.x, 0.08, 0.16);
+        r.legR.rotation.x = lerp(r.legR.rotation.x, -0.16, 0.16);
         if (e.stateT <= 0) {
           e.state = 'strike'; e.stateT = 0.18;
-          r.armR.rotation.x = 0.7;
-          r.upper.rotation.y = -0.3;
+          r.armR.rotation.x = 0.9;
+          r.elbowR.rotation.x = -0.25;
+          r.upper.rotation.y = -0.4;
           const d2 = player.pos.clone().sub(e.pos); d2.y = 0;
           if (d2.length() < e.def.attackRange + 0.5 && Math.abs(angleDiff(e.yaw, Math.atan2(d2.x, d2.z))) < 0.9) {
-            hurtPlayer(e.def.dmg, d2.normalize());
+            hurtPlayer(e.def.dmg, d2.normalize(), soundPanAt(e.pos));
           }
-          AudioSys.noise(0.08, 0.1, 500);
+          AudioSys.noise(0.08, 0.1, 500, 1, soundPanAt(e.pos));
         }
         break;
       }
       case 'strike': {
-        r.armR.rotation.x = lerp(r.armR.rotation.x, 0, 0.2);
+        r.armR.rotation.x = lerp(r.armR.rotation.x, 0.1, 0.25);
+        r.elbowR.rotation.x = lerp(r.elbowR.rotation.x, -0.22, 0.2);
+        r.armL.rotation.x = lerp(r.armL.rotation.x, -0.35, 0.18);
         r.upper.rotation.y = lerp(r.upper.rotation.y, 0, 0.2);
         if (e.stateT <= 0) { e.state = 'walk'; e.cdT = e.def.cd; }
         break;
@@ -3482,6 +3592,34 @@ function updateEnemies(dt) {
         r.armL.rotation.x = lerp(r.armL.rotation.x, -0.5, 0.3);
         r.upper.rotation.x = lerp(r.upper.rotation.x, -0.18, 0.3);
         if (e.stateT <= 0) { e.state = 'walk'; r.upper.rotation.x = 0; }
+        break;
+      }
+      case 'down': {
+        r.pose.rotation.x = lerp(r.pose.rotation.x, -1.16, 0.24);
+        r.armR.rotation.x = lerp(r.armR.rotation.x, -1.0, 0.18);
+        r.armL.rotation.x = lerp(r.armL.rotation.x, -0.72, 0.18);
+        r.legL.rotation.x = lerp(r.legL.rotation.x, 0.34, 0.16);
+        r.legR.rotation.x = lerp(r.legR.rotation.x, -0.22, 0.16);
+        r.kneeL.rotation.x = lerp(r.kneeL.rotation.x, -0.52, 0.16);
+        r.kneeR.rotation.x = lerp(r.kneeR.rotation.x, -0.22, 0.16);
+        r.root.position.y = lerp(r.root.position.y, 0.02, 0.18);
+        if (e.stateT <= 0) { e.state = 'getup'; e.stateT = 0.62; }
+        break;
+      }
+      case 'getup': {
+        const rise = 1 - clamp(e.stateT / 0.62, 0, 1);
+        const ease = rise * rise * (3 - 2 * rise);
+        r.pose.rotation.x = lerp(r.pose.rotation.x, 0, 0.12 + ease * 0.2);
+        r.armR.rotation.x = lerp(r.armR.rotation.x, -0.22, 0.1 + ease * 0.12);
+        r.armL.rotation.x = lerp(r.armL.rotation.x, -0.18, 0.1 + ease * 0.12);
+        r.elbowR.rotation.x = lerp(r.elbowR.rotation.x, -0.22, 0.14);
+        r.elbowL.rotation.x = lerp(r.elbowL.rotation.x, -0.22, 0.14);
+        r.legL.rotation.x = lerp(r.legL.rotation.x, 0, 0.12 + ease * 0.1);
+        r.legR.rotation.x = lerp(r.legR.rotation.x, 0, 0.12 + ease * 0.1);
+        r.kneeL.rotation.x = lerp(r.kneeL.rotation.x, -0.08, 0.14);
+        r.kneeR.rotation.x = lerp(r.kneeR.rotation.x, -0.08, 0.14);
+        r.root.position.y = lerp(r.root.position.y, 0, 0.18);
+        if (e.stateT <= 0) { e.state = 'stagger'; e.stateT = 0.35; r.pose.rotation.x = 0; }
         break;
       }
       case 'chargeTele': {
@@ -3500,7 +3638,7 @@ function updateEnemies(dt) {
         r.upper.rotation.x = 0.3;
         const d2 = player.pos.clone().sub(e.pos); d2.y = 0;
         if (d2.length() < e.radius + 0.6) {
-          hurtPlayer(30, d2.normalize());
+          hurtPlayer(30, d2.normalize(), soundPanAt(e.pos));
           e.state = 'chargeRest'; e.stateT = 1.1;
           shake(2.5);
         }
