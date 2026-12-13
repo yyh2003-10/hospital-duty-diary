@@ -1,4 +1,4 @@
-import { isWalkable, lineBlocked, findPath, routeTo, NAV_NODES, NAV_EDGES } from '../src/nav.js';
+import { isWalkable, lineBlocked, findPath, routeTo, blockRoomWallCrossing, NAV_NODES, NAV_EDGES } from '../src/nav.js';
 
 let fail = 0;
 const ok = (name, pass, detail = '') => {
@@ -59,6 +59,25 @@ for (const [name, from, to] of [
   ok('走廊→'+name, p.length>=3 && bad.length===0, '点数='+p.length+(bad.length?' 穿墙:'+JSON.stringify(bad):''));
   ok(name+'房内可行走', isWalkable(to.x,to.z));
 }
+
+// 11. 走廊内不能出现隐形墙：角色一步一步跨过房间门墙平面时应保持通行
+function stepBlocked(from, to) {
+  const pos = { x: to.x, z: to.z };
+  blockRoomWallCrossing(pos, { x: from.x, z: from.z }, { x: to.x, z: to.z });
+  return Math.hypot(pos.x - to.x, pos.z - to.z) > 1e-6;
+}
+for (const [name, from, to] of [
+  ['主走廊跨医生办公室墙平面', V(0, -3.45), V(0, -3.55)],
+  ['主走廊跨配药室/换药室墙平面', V(0, -12.45), V(0, -12.55)],
+  ['主走廊跨 401 门墙平面', V(0, 20.4), V(0, 20.6)],
+  ['横走廊跨 401 门墙平面', V(4.45, -8), V(4.55, -8)],
+  ['横走廊跨 403 门墙平面', V(-4.45, -8), V(-4.55, -8)],
+]) ok(name + ' 不挡人', !stepBlocked(from, to));
+
+// 12. 房间墙的拦截仍然有效：非门洞处进房应被推回，门洞处可进
+ok('非门洞进 401 被挡', stepBlocked(V(3, 24), V(5, 24)));
+ok('非门洞进医生办公室被挡', stepBlocked(V(11, -3.4), V(11, -3.6)));
+ok('门洞进 401 可通行', !stepBlocked(V(3, 26), V(5, 26)));
 
 console.log('\n路点数=' + NAV_NODES.length + ' 边数=' + NAV_EDGES.length);
 console.log('==== ' + (fail===0 ? '全部通过' : fail+' 项失败') + ' ====');

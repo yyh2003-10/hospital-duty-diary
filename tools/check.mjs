@@ -28,6 +28,7 @@ const origGame = [];
 for (let i=328;i<=3337;i++) if (!extractedSet.has(i)) origGame.push(orig[i-1]);
 
 const main = read('src/main.js');
+const nav = read('src/nav.js');
 // 原始逻辑保留率：绝大多数原始行仍逐字存在于 main.js（允许新增 import 与功能迭代改动）
 const mainSet = new Set(main.split('\n').map(norm).filter(Boolean));
 const origNonEmpty = origGame.map(norm).filter(Boolean);
@@ -39,9 +40,10 @@ ok('原始逻辑保留率>=95%', rate >= 0.95, (rate*100).toFixed(1)+'% ('+kept+
 for (const sig of [
   'function buildEnvironment()', 'function buildCharacter(role)',
   'const AudioSys = {', 'function loop()', 'function startGame(',
-  'function updateEnemies(dt)', 'function blockRoomWallCrossing(',
-  'function updateAmbientNPCs(dt)', 'function startSandboxIncident()',
+  'function updateEnemies(dt)', 'function updateAmbientNPCs(dt)', 'function startSandboxIncident()',
 ]) ok('保留 '+sig, main.includes(sig));
+// 门墙拦截已从 main.js 抽到 nav.js，改为校验出口存在且被导入
+ok('保留 blockRoomWallCrossing 逻辑', nav.includes('export function blockRoomWallCrossing(') && main.includes('blockRoomWallCrossing') && main.includes("from './nav.js'"));
 
 // 4. 数据表符号
 const data = read('src/data.js');

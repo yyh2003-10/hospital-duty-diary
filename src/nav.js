@@ -45,6 +45,35 @@ export function lineBlocked(a, b) {
   return false;
 }
 
+// 阻止实体从非门洞位置穿过房间门墙；直接修改 pos（就地推回墙外）
+// from / to 为移动前后的坐标对象（{x,z} 或 THREE.Vector3）
+export function blockRoomWallCrossing(pos, from, to) {
+  for (const room of ROOMS) {
+    const w = doorWall(room);
+    const coord = w.axis === 'x' ? 'x' : 'z';
+    const d = to[coord] - from[coord];
+    if (Math.abs(d) < 0.0001) continue;
+    const s = w.side;
+    const wasCorridor = s * (from[coord] - w.wall) <= 0;
+    const nowRoom = s * (to[coord] - w.wall) > 0;
+    const wasRoom = s * (from[coord] - w.wall) >= 0;
+    const nowCorridor = s * (to[coord] - w.wall) < 0;
+    const entering = wasCorridor && nowRoom;
+    const exiting = wasRoom && nowCorridor;
+    if (!entering && !exiting) continue;
+    const t = (w.wall - from[coord]) / d;
+    const other = w.axis === 'x' ? from.z + (to.z - from.z) * t : from.x + (to.x - from.x) * t;
+    // 门墙平面只在房间跨度内存在。若穿过点落在房间范围外，说明是在走廊里经过该平面
+    // （例如主走廊 x=0 处经过医生办公室的 z=-3.5 墙平面），不能当作进出房间，
+    // 否则会在走廊里形成一道隐形墙，玩家被困住。
+    const lo = w.axis === 'x' ? room.z0 : room.x0;
+    const hi = w.axis === 'x' ? room.z1 : room.x1;
+    if (other < lo || other > hi) continue;
+    if (Math.abs(other - w.door) <= 0.58) continue;
+    pos[coord] = w.wall + (entering ? -s * 0.6 : s * 0.6);
+  }
+}
+
 // ---- 路点图 ----
 const nodes = [];
 const byId = new Map();
