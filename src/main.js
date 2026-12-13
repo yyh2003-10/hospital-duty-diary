@@ -3,7 +3,7 @@ import { AV, L, STORY, AMBIENT_DEFS, CROWD_DEFS, ENEMY_DEFS, FAMILY_NAMES, PLACE
 import { createBrain, remember, tickBrain, decide, lineFor } from './npc.js';
 import { createEventManager, triggerEvent, pacifyEvent, updateEvents, eventAt, eventsLogOf, EVENT_DEFS } from './events.js';
 import { CORRIDOR_HALF_W, CORRIDOR_HALF_L, WALL_H, CROSS_HALF_L, CROSS_HALF_W, CROSS_Z, ROOMS, roomWalkRect, doorWall } from './config.js';
-import { lineBlocked, routeTo } from './nav.js';
+import { lineBlocked, routeTo, blockRoomWallCrossing } from './nav.js';
 
 /* ============================================================
  * 《熬过值班》 V2 —— 夜班护士生存动作游戏（Web 3D）
@@ -194,58 +194,123 @@ function makeTextTexture(text, opt = {}) {
 
 /* ---------------- 音效 ---------------- */
 const AudioSys = {
-  ctx: null, master: null, noiseBuf: null, sprayNodes: null, alarmTimer: null,
+  ctx: null, master: null, noiseBuf: null, sprayNodes: null, alarmTimer: null, reverb: null, _stepT: 0,
   init() {
     if (this.ctx) return;
     try {
       this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+      // 总线：音量 → 压缩器（多段音效叠加时不削波）→ 输出
+      const comp = this.ctx.createDynamicsCompressor();
+      comp.threshold.value = -18; comp.knee.value = 20; comp.ratio.value = 5;
+      comp.attack.value = 0.004; comp.release.value = 0.18;
+      comp.connect(this.ctx.destination);
       this.master = this.ctx.createGain();
       this.master.gain.value = 0.42;
-      this.master.connect(this.ctx.destination);
+      this.master.connect(comp);
+      // 走廊混响：短促噪声衰减，让打击和广播有一点空间感
+      const conv = this.ctx.createConvolver();
+      const ilen = Math.floor(this.ctx.sampleRate * 1.1);
+      const ir = this.ctx.createBuffer(2, ilen, this.ctx.sampleRate);
+      for (let ch = 0; ch < 2; ch++) {
+        const d = ir.getChannelData(ch);
+        for (let i = 0; i < ilen; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / ilen, 3);
+      }
+      conv.buffer = ir;
+      const wet = this.ctx.createGain(); wet.gain.value = 0.11;
+      conv.connect(wet); wet.connect(this.master);
+      this.reverb = conv;
       const len = this.ctx.sampleRate;
       this.noiseBuf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
       const d = this.noiseBuf.getChannelData(0);
       for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
     } catch (e) {}
   },
-  blip(freq, dur = 0.12, type = 'sine', vol = 0.25, slide = 0) {
+  // 声音路由：可选左右声像，同时送一份到混响
+  route(node, pan = 0) {
+    if (!this.ctx) return;
+    try {
+      let tail = node;
+      if (pan && this.ctx.createStereoPanner) {
+        const p = this.ctx.createStereoPanner(); p.pan.value = clamp(pan, -1, 1);
+        node.connect(p); tail = p;
+      }
+      tail.connect(this.master);
+      if (this.reverb) tail.connect(this.reverb);
+    } catch (e) {}
+  },
+  blip(freq, dur = 0.12, type = 'sine', vol = 0.25, slide = 0, pan = 0) {
     if (!this.ctx) return;
     try {
       const t = this.ctx.currentTime;
       const o = this.ctx.createOscillator(), g = this.ctx.createGain();
       o.type = type; o.frequency.setValueAtTime(freq, t);
       if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, freq + slide), t + dur);
-      g.gain.setValueAtTime(vol, t);
-      g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-      o.connect(g); g.connect(this.master);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(vol, t + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g); this.route(g, pan);
       o.start(t); o.stop(t + dur + 0.02);
     } catch (e) {}
   },
-  noise(dur = 0.1, vol = 0.2, freq = 900, q = 1) {
+  noise(dur = 0.1, vol = 0.2, freq = 900, q = 1, pan = 0) {
     if (!this.ctx) return;
     try {
       const t = this.ctx.currentTime;
       const s = this.ctx.createBufferSource(); s.buffer = this.noiseBuf; s.loop = true;
       const f = this.ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = q;
       const g = this.ctx.createGain();
-      g.gain.setValueAtTime(vol, t);
-      g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-      s.connect(f); f.connect(g); g.connect(this.master);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(vol, t + 0.005);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      s.connect(f); f.connect(g); this.route(g, pan);
       s.start(t); s.stop(t + dur + 0.02);
     } catch (e) {}
   },
-  punch(power = 1) { this.noise(0.07, 0.22 * power, rand(700, 1000), 0.8); this.blip(110 + power * 50, 0.09, 'sine', 0.3, -50); },
-  whoosh() { this.noise(0.16, 0.1, rand(1600, 2200), 0.5); },
-  thud() { this.blip(70, 0.22, 'sine', 0.4, -30); this.noise(0.14, 0.2, 300, 0.7); },
-  block() { this.blip(1400, 0.06, 'square', 0.12); },
-  hurt() { this.blip(170, 0.16, 'sawtooth', 0.2, -70); this.noise(0.1, 0.12, 400); },
+  // 打击：低频身体音 + 中频摩擦音；金属武器再叠一层高频回响
+  hit(power = 1, kind = 'fist') {
+    const p = clamp(power, 0.4, 2);
+    this.blip(96 + p * 26, 0.1, 'sine', 0.26 * p, -46);
+    this.noise(0.055, 0.2 * p, rand(680, 980), 0.9);
+    if (kind === 'metal') { this.blip(rand(1150, 1480), 0.14, 'square', 0.07, -520); this.noise(0.16, 0.13 * p, 2600, 0.5); }
+    if (kind === 'heavy') { this.blip(64, 0.24, 'sine', 0.34, -26); this.noise(0.14, 0.2, 260, 0.7); }
+  },
+  punch(power = 1) { this.hit(power * 0.9, 'fist'); },
+  weaponSwing(kind = 'metal') {
+    this.noise(0.2, 0.12, kind === 'metal' ? 1900 : 1100, 0.5);
+    if (kind === 'metal') this.blip(rand(420, 520), 0.1, 'triangle', 0.05, -160);
+  },
+  finisher() { this.noise(0.3, 0.15, 700, 0.5); this.blip(70, 0.34, 'sine', 0.36, -22); },
+  combo(n) {
+    const step = Math.min(12, Math.max(0, n | 0));
+    this.blip(560 * Math.pow(2, step / 12), 0.07, 'triangle', 0.065);
+  },
+  footstep(run = false) {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (now - this._stepT < (run ? 0.26 : 0.36)) return;
+    this._stepT = now;
+    this.noise(0.045, run ? 0.05 : 0.032, rand(150, 220), 1.2);
+    this.blip(run ? 92 : 74, 0.05, 'sine', 0.03, -18);
+  },
+  whoosh(pan = 0) { this.noise(0.16, 0.1, rand(1600, 2200), 0.5, pan); },
+  thud() { this.blip(64, 0.24, 'sine', 0.42, -26); this.noise(0.16, 0.2, 280, 0.7); },
+  block() { this.blip(1180, 0.09, 'square', 0.09); this.blip(1720, 0.07, 'triangle', 0.05); this.noise(0.08, 0.08, 2200, 0.7); },
+  hurt() { this.blip(170, 0.16, 'sawtooth', 0.2, -70); this.noise(0.1, 0.12, 400); this.blip(62, 0.18, 'sine', 0.22, -18); },
   pickup() { this.blip(620, 0.08, 'triangle', 0.12, 180); },
+  refill() { this.blip(420, 0.09, 'triangle', 0.09, 220); this.blip(640, 0.12, 'sine', 0.07, 160); },
+  empty() { this.noise(0.22, 0.12, 500, 0.8); this.blip(150, 0.24, 'sawtooth', 0.1, -60); },
+  // 阶段 8：医疗武器专属命中音色
+  stab() { this.blip(1900, 0.06, 'square', 0.075, -900); this.noise(0.05, 0.1, 3200, 0.7); },
+  slice() { this.noise(0.12, 0.14, 4200, 0.35); this.blip(2400, 0.08, 'triangle', 0.05, -1400); },
+  crackle() { this.noise(0.2, 0.14, 1400, 0.4); this.blip(180, 0.12, 'sawtooth', 0.08, -60); },
+  zap() { this.blip(1400, 0.18, 'square', 0.13, -1100); this.noise(0.18, 0.14, 2800, 0.5); this.blip(90, 0.16, 'sine', 0.18, -30); },
+  snap() { this.blip(900, 0.05, 'square', 0.06, -120); this.noise(0.05, 0.07, 1800, 0.8); },
   heal() { this.blip(540, 0.22, 'sine', 0.16, 360); this.ding(780); },
   throwItem() { this.noise(0.13, 0.14, 1200, 0.65); },
   itemImpact() { this.blip(95, 0.16, 'triangle', 0.3, -45); this.noise(0.09, 0.15, 240, 0.9); },
   sprayHit() { this.noise(0.22, 0.18, 1050, 0.6); this.blip(230, 0.16, 'sine', 0.14, -80); },
   ding(f = 880) { this.blip(f, 0.12, 'sine', 0.16); setTimeout(() => this.blip(f * 1.25, 0.1, 'sine', 0.12), 70); },
-  roar() { this.blip(85, 0.7, 'square', 0.28, -30); this.noise(0.5, 0.18, 250, 0.6); },
+  roar() { this.blip(85, 0.7, 'square', 0.24, -30); this.blip(52, 0.85, 'sine', 0.3, -12); this.noise(0.5, 0.18, 250, 0.6); },
   sprayStart() {
     if (!this.ctx || this.sprayNodes) return;
     try {
@@ -346,26 +411,7 @@ function trimAt(x, z, pad = 0) {
   }
   return best;
 }
-function blockRoomWallCrossing(pos, from, to) {
-  for (const room of ROOMS) {
-    const w = doorWall(room);
-    const coord = w.axis === 'x' ? 'x' : 'z';
-    const d = to[coord] - from[coord];
-    if (Math.abs(d) < 0.0001) continue;
-    const s = w.side;
-    const wasCorridor = s * (from[coord] - w.wall) <= 0;
-    const nowRoom = s * (to[coord] - w.wall) > 0;
-    const wasRoom = s * (from[coord] - w.wall) >= 0;
-    const nowCorridor = s * (to[coord] - w.wall) < 0;
-    const entering = wasCorridor && nowRoom;
-    const exiting = wasRoom && nowCorridor;
-    if (!entering && !exiting) continue;
-    const t = (w.wall - from[coord]) / d;
-    const other = w.axis === 'x' ? from.z + (to.z - from.z) * t : from.x + (to.x - from.x) * t;
-    if (Math.abs(other - w.door) <= 0.58) continue;
-    pos[coord] = w.wall + (entering ? -s * 0.6 : s * 0.6);
-  }
-}
+// blockRoomWallCrossing 已移入 nav.js，便于回归测试（门墙跨度判定见 nav.js）
 const lightFixtures = [];
 
 function box(w, h, d, c, x, y, z, parent = world, opt = {}) {
@@ -402,6 +448,65 @@ function spawnItem(defId, x, y, z, parent = world) {
     case 'bucket':
       mesh = new THREE.Mesh(new THREE.CylinderGeometry(w / 2, w / 2, h, 12), M(def.color, { transparent: true, opacity: 0.75, roughness: 0.2 }));
       break;
+    case 'syringe': {
+      mesh = new THREE.Group();
+      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.16, 10), M(def.color, { roughness: 0.25, metalness: 0.1 }));
+      barrel.position.y = 0.02; mesh.add(barrel);
+      const liquid = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.07, 8), M(0x7fc8e8, { roughness: 0.2 }));
+      liquid.position.y = -0.01; mesh.add(liquid);
+      const needle = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.0015, 0.1, 6), M(0xb9c4cc, { metalness: 0.85, roughness: 0.3 }));
+      needle.position.y = -0.11; mesh.add(needle);
+      const plunger = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.08, 6), M(0xd8dce2));
+      plunger.position.y = 0.13; mesh.add(plunger);
+      const thumb = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.012, 10), M(0xd8dce2));
+      thumb.position.y = 0.17; mesh.add(thumb);
+      break;
+    }
+    case 'scalpel': {
+      mesh = new THREE.Group();
+      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.12, 0.012), M(0x9aabb8, { metalness: 0.7, roughness: 0.35 }));
+      handle.position.y = -0.03; mesh.add(handle);
+      const blade = new THREE.Mesh(new THREE.ConeGeometry(0.016, 0.09, 6), M(0xe4ecf2, { metalness: 0.9, roughness: 0.18 }));
+      blade.scale.z = 0.35; blade.position.y = 0.075; mesh.add(blade);
+      break;
+    }
+    case 'forceps': {
+      mesh = new THREE.Group();
+      for (const sx of [-0.012, 0.012]) {
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.2, 0.006), M(0xb9c4cc, { metalness: 0.8, roughness: 0.3 }));
+        arm.position.set(sx, 0, 0); arm.rotation.z = sx > 0 ? -0.06 : 0.06; mesh.add(arm);
+      }
+      break;
+    }
+    case 'moxa': {
+      mesh = new THREE.Group();
+      const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.22, 10), M(def.color, { roughness: 0.9 }));
+      stick.position.y = -0.02; mesh.add(stick);
+      const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.033, 0.026, 0.04, 10), M(0xff7a2e, { emissive: 0xff5a14, emissiveIntensity: 1.6 }));
+      tip.position.y = 0.1; mesh.add(tip);
+      const glow = new THREE.PointLight(0xff8a3a, 1.4, 2.2, 1.8); glow.position.y = 0.12; mesh.add(glow);
+      break;
+    }
+    case 'pill': {
+      mesh = new THREE.Group();
+      for (const dx of [-0.045, 0.045]) {
+        const cap = new THREE.Mesh(new THREE.CapsuleGeometry(0.03, 0.07, 3, 8), M(dx < 0 ? 0xe85a7a : 0xf5f0ea, { roughness: 0.35 }));
+        cap.rotation.z = Math.PI / 2; cap.position.x = dx; mesh.add(cap);
+      }
+      break;
+    }
+    case 'defib': {
+      mesh = new THREE.Group();
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.16, 0.11), M(0xf2c230, { roughness: 0.45 }));
+      body.position.y = 0.02; mesh.add(body);
+      const plate = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.1, 0.02), M(0xd8dce2, { metalness: 0.85, roughness: 0.25 }));
+      plate.position.set(0, 0.02, 0.065); mesh.add(plate);
+      const handle = new THREE.Mesh(new THREE.TorusGeometry(0.055, 0.016, 8, 14, Math.PI), M(0x3a4a55));
+      handle.position.y = 0.1; mesh.add(handle);
+      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.018, 8, 8), M(0x3ef08a, { emissive: 0x2ad96a, emissiveIntensity: 2 }));
+      lamp.position.set(0.07, 0.08, 0.06); mesh.add(lamp);
+      break;
+    }
     default:
       mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), M(def.color));
   }
@@ -417,7 +522,7 @@ function spawnItem(defId, x, y, z, parent = world) {
 function nearestPickupable(px, pz, maxDist = 1.4) {
   let best = null, bestD = maxDist;
   for (const it of worldItems) {
-    if (it.taken || it.inFlight || !it.def.pickupable) continue;
+    if (it.taken || it.inFlight || it.refillT > 0 || !it.def.pickupable) continue;
     const dx = it.x - px, dz = it.z - pz;
     const d = Math.hypot(dx, dz);
     if (d < bestD) { best = it; bestD = d; }
@@ -459,12 +564,13 @@ function pickupNearbyItem() {
   }
   if (player.equippedItem) dropEquippedItem();
   item.charges = item.charges ?? item.def.effect.charges ?? null;
+  item.refillT = 0;
   item.inFlight = false;
   item.mesh.visible = true;
   player.rig.armR.add(item.mesh);
   item.mesh.position.set(0, -0.27, 0.16);
   item.mesh.rotation.set(Math.PI / 2, 0, 0);
-  item.mesh.scale.setScalar(item.def.effect.kind === 'stun' ? 1 : item.def.effect.kind === 'throw' ? 1.5 : 2.2);
+  item.mesh.scale.setScalar(item.def.effect.kind === 'stun' || item.def.effect.kind === 'special' ? 1 : item.def.effect.kind === 'throw' ? 1.5 : 2.2);
   player.equippedItem = item;
   AudioSys.pickup();
   showBark({ name: '已拾取' }, `${item.def.name} · ${itemControlLabel(item.def)}`);
@@ -479,6 +585,23 @@ function consumeEquippedItem() {
   item.mesh.scale.setScalar(1);
   item.taken = true; item.inFlight = false;
   player.equippedItem = null;
+  updateItemControls();
+}
+
+// 次数用完：灭火器掉在脚边，12 秒后自动充装，可以再次拾取
+function recycleEquippedItem(item) {
+  const f = playerForward();
+  world.attach(item.mesh);
+  item.mesh.scale.setScalar(1);
+  item.mesh.position.set(player.pos.x + f.x * 0.8, item.def.size[1] / 2 + 0.04, player.pos.z + f.z * 0.8);
+  item.mesh.rotation.set(0, player.yaw, 0);
+  item.mesh.visible = true;
+  item.x = item.mesh.position.x; item.y = item.mesh.position.y; item.z = item.mesh.position.z;
+  item.taken = false; item.inFlight = false; item.charges = 0;
+  item.refillT = 12;
+  player.equippedItem = null;
+  AudioSys.empty();
+  showBark({ name: item.def.name }, '次数用完了，掉在脚边 · 12 秒后自动充装');
   updateItemControls();
 }
 
@@ -513,9 +636,10 @@ function useEquippedItem() {
     item.charges = (item.charges ?? effect.charges) - 1;
     AudioSys.sprayHit();
     centerPopup(`压制 ×${targets.length} · 剩余 ${item.charges}`, 'small', 850);
-    if (item.charges <= 0) consumeEquippedItem();
+    if (item.charges <= 0) recycleEquippedItem(item);
     return true;
   }
+  if (effect.kind === 'special') return useSpecialWeapon(item, effect);
   if (effect.kind === 'throw') {
     player.yaw = camYaw;
     player.rig.root.rotation.y = player.yaw;
@@ -537,6 +661,49 @@ function useEquippedItem() {
     return true;
   }
   return false;
+}
+
+// 把武器特性（减速/灼烧/眩晕）落到敌人身上：针管镇静、艾棒点燃、除颤麻痹都走这里
+function applyWeaponOnHit(e, weapon, dir) {
+  if (!weapon || e.dead) return;
+  if (weapon.slow) e.slowT = Math.max(e.slowT || 0, weapon.slow);
+  if (weapon.burn) { e.burnT = Math.max(e.burnT || 0, weapon.burn); e.burnTickT = 0; }
+  if (weapon.stun && !e.dead) e.stateT = Math.max(e.stateT || 0, weapon.stun);
+}
+
+function useSpecialWeapon(item, effect) {
+  player.yaw = camYaw;
+  player.rig.root.rotation.y = player.yaw;
+  const f = playerForward();
+  let targets = [];
+  for (const e of enemies) {
+    if (e.dead) continue;
+    const d = e.pos.clone().sub(player.pos); d.y = 0;
+    if (d.length() > effect.range + (e.def.radius || 0.42)) continue;
+    if (Math.abs(angleDiff(player.yaw, Math.atan2(d.x, d.z))) > effect.angle) continue;
+    targets.push({ e, dist: d.length() });
+  }
+  if (!targets.length) { showBark({ name: item.def.name }, '前方没有目标，靠近一些再用。'); return false; }
+  targets.sort((a, b) => a.dist - b.dist);
+  if (effect.mode === 'single') targets = targets.slice(0, 1);
+  for (const { e } of targets) {
+    hitEnemy(e, effect.damage, f, effect.knockback, effect.mode === 'cone', false, Object.assign({}, effect, { shape: item.def.shape }));
+    applyWeaponOnHit(e, effect, f);
+    if (e.burnT > 0) {
+      const hp2 = e.pos.clone().setY(1.3 * e.def.scale);
+      for (let i = 0; i < 6; i++) emit(puffs, hp2, new THREE.Vector3(rand(-1, 1), rand(0.4, 1.4), rand(-1, 1)), rand(1, 2.4), 0.6, rand(0.25, 0.5));
+    }
+  }
+  item.charges = (item.charges ?? effect.charges) - 1;
+  weaponTrail(item.def.shape, player.yaw, effect.range);
+  weaponHitSound(item.def.shape);
+  // 音效只放 weaponHitSound 那一层（旧写法在这里又放一层，同一种声音出现两次，听着发闷）
+  const left = Math.max(0, item.charges);
+  centerPopup(`${effect.name} ×${targets.length} · 剩余 ${left}`, 'small', 850);
+  shake(effect.mode === 'cone' ? 0.7 : 0.35);
+  if (item.charges <= 0) recycleEquippedItem(item);
+  updateItemControls();
+  return true;
 }
 
 function landThrownItem(projectile) {
@@ -592,30 +759,49 @@ function updateThrownItems(dt) {
   }
 }
 
+// 充装中的武器回到可拾取状态
+function updateWorldItems(dt) {
+  for (const it of worldItems) {
+    if (!it.refillT) continue;
+    it.refillT = Math.max(0, it.refillT - dt);
+    if (it.refillT === 0) {
+      it.charges = null;
+      AudioSys.refill();
+    }
+  }
+}
+
 function itemControlLabel(def) {
-  return ({ heal: '使用后恢复体力', stun: '短程压制 · 3 次', throw: '投掷并击退目标' })[def.effect.kind] || '可使用';
+  const e = def.effect || {};
+  if (e.kind === 'special') return `Q ${e.name}（${e.charges} 次）· 左键挥击${e.slow ? ' · 附带减速' : ''}${e.burn ? ' · 附带灼烧' : ''}${e.stun ? ' · 附带眩晕' : ''}`;
+  return ({ heal: '使用后恢复体力', stun: '近战挥击 · 喷射压制 ×3', throw: '投掷并击退目标' })[e.kind] || '可使用';
 }
 
 function updateItemControls() {
-  const pickup = $('btnPickup'), use = $('btnItemUse'), drop = $('btnItemDrop');
-  if (!pickup || !use || !drop || !player.rig) return;
-  const nearby = nearestPickupable(player.pos.x, player.pos.z, 1.8);
+  const action = $('btnInteract');
+  if (!action || !player.rig) return;
   const held = player.equippedItem;
-  pickup.classList.toggle('ready', !!nearby);
-  pickup.querySelector('.lbl').textContent = nearby ? (held ? '替换' : '拾取') : '拾取';
-  use.classList.toggle('ready', !!held);
-  use.querySelector('.lbl').textContent = held ? ({ heal: '用药', stun: '压制', throw: '投掷' })[held.def.effect.kind] : '使用';
-  drop.classList.toggle('available', !!held);
-  drop.querySelector('.lbl').textContent = '丢下';
+  const nearby = !held && nearestPickupable(player.pos.x, player.pos.z, 1.8);
+  action.classList.toggle('ready', !!held || !!nearby);
+  action.querySelector('.em').textContent = held ? '🎒' : nearby ? '✋' : '💬';
+  action.querySelector('.lbl').textContent = held
+    ? ({ heal: '用药', stun: '压制', throw: '投掷', special: '技能' })[held.def.effect.kind]
+    : nearby ? '拾取' : '互动';
 }
 
 function updateGearHUD() {
   const el = $('gearHud');
   if (!el) return;
   const item = player.equippedItem;
-  el.textContent = item
-    ? `🎒 ${item.def.name}${item.charges ? ` · ${item.charges} 次` : ''}${isTouch ? ' · 用 🎒 使用 / ↘ 丢下' : ' · Q 使用 / X 丢下'}`
-    : (isTouch ? '靠近物品后点 ✋ 拾取' : '靠近场景物品按 G 拾取');
+  if (!item) {
+    el.textContent = isTouch ? '靠近物品后点 ✋ 拾取' : '靠近场景物品按 G 拾取';
+  } else {
+    const swing = item.def.swing;
+    const max = item.def.effect && item.def.effect.charges;
+    const pips = max ? ' ' + '●'.repeat(Math.max(0, item.charges | 0)) + '○'.repeat(Math.max(0, max - (item.charges | 0))) : '';
+    const hint = isTouch ? ' · 情境键使用 / 长按丢下' : (swing ? (item.def.effect.kind === 'special' ? ' · 左键挥击 / Q 技能 / X 丢下' : ' · 左键挥击 / Q 喷射 / X 丢下') : ' · Q 使用 / X 丢下');
+    el.textContent = `🎒 ${item.def.name}${pips}${swing ? ` · 近战 ${swing.damage}` : ''}${hint}`;
+  }
   el.classList.toggle('equipped', !!item);
 }
 
@@ -816,6 +1002,9 @@ function buildEnvironment() {
   // 灭火器：箱体留作外壳，内部红色瓶体为可拾取
   box(0.05, 0.66, 0.46, 0xa82a1e, CORRIDOR_HALF_W - 0.22, 0.85, 16);
   spawnItem('tool_extinguisher', CORRIDOR_HALF_W - 0.12, 0.85, 16);
+  // 墙边医疗武器架：艾棒（处置室门前）与镊子（护士站旁墙面）
+  spawnItem('med_moxa', CORRIDOR_HALF_W - 0.12, 0.85, -2);
+  spawnItem('med_forceps', -CORRIDOR_HALF_W + 0.85, 0.85, 14);
 
   // ---- 治疗车（横走廊，配药室门口） ----
   function treatmentCart(x, z) {
@@ -825,9 +1014,17 @@ function buildEnvironment() {
     for (const sx of [-0.4, 0.4]) for (const sz of [-0.2, 0.2]) box(0.05, 0.85, 0.05, 0x9aa5a0, sx, 0.43, sz, g);
     world.add(g);
     g.position.set(x, 0, z);
-    // 车上物品：蓝色药瓶 + 白色药盒（相对车位置）
-    spawnItem('med_bottle_blue', x - 0.2, 0.98, z);
-    spawnItem('med_box_white',    x + 0.1, 0.96, z);
+    // 车上物品：2×2 四个槽位，避免互相重叠（靠近哪件就拾哪件）
+    spawnItem('med_bottle_blue', x - 0.2, 0.98, z + 0.14);
+    spawnItem('med_box_white',   x - 0.2, 0.96, z - 0.14);
+    // 左侧治疗车放针管+药丸，右侧抢救车放除颤电极板+手术刀
+    if (x < 0) {
+      spawnItem('med_syringe', x + 0.2, 0.97, z + 0.14);
+      spawnItem('med_pill',    x + 0.2, 0.96, z - 0.14);
+    } else {
+      spawnItem('med_defib',   x + 0.2, 0.99, z + 0.14);
+      spawnItem('med_scalpel', x + 0.2, 0.96, z - 0.14);
+    }
   }
   treatmentCart(-17, CROSS_Z + 3.0);
   treatmentCart(17, CROSS_Z - 3.0);
@@ -1014,6 +1211,106 @@ function updateStarFx(dt) {
   }
 }
 
+/* ---------------- 武器打击特效（阶段 8，精简版） ---------------- */
+// 思路：一张配色表 + 四件现成工具，不另做粒子/环/电弧三套池子。
+//   命中粒子  -> 已有的 puffs 点系统（emit，单色，武器色走 fxTint 染色敌人）
+//   命中标记  -> 已有的 starFlash 小星星（按武器放大）
+//   挥击刀光  -> 8 个平面池 slashPool（唯一保留的新池，挥击方向感靠它）
+//   强命中闪光 -> 3 盏点光池 flashPool（只给艾棒/除颤等强武器）
+// 每件武器只差：配色（染色/粒子色）、星星大小、要不要闪光、音效。
+// 药丸是回血道具，挥击不走武器命中特效（shape=pill 不在表里，自然走通用星星）。
+const WEAPON_FX = {
+  syringe:      { color: 0x6fd2ff, big: false, light: null,      sfx: 'stab' },
+  scalpel:      { color: 0xffffff, big: false, light: null,      sfx: 'slice' },
+  forceps:      { color: 0xffe9a8, big: false, light: null,      sfx: 'block' },
+  moxa:         { color: 0xff8a1e, big: true,  light: 0xff8a3a, sfx: 'crackle' },
+  defib:        { color: 0x7fd0ff, big: true,  light: 0x66c2ff, sfx: 'zap' },
+  extinguisher: { color: 0xdfefff, big: false, light: null,      sfx: 'hit' },
+};
+function weaponFx(shape) { return WEAPON_FX[shape] || null; }
+
+// 挥击刀光：一条发光扁带沿朝向快速掠过（8 个就够，转得快也够用）
+const slashPool = [];
+for (let i = 0; i < 8; i++) {
+  const m = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), m);
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.visible = false; scene.add(mesh);
+  slashPool.push({ mesh, life: 0, maxLife: 0.18 });
+}
+function slashTrail(pos, yaw, range, color, y = 1.08) {
+  for (const sl of slashPool) {
+    if (sl.life > 0) continue;
+    sl.life = sl.maxLife = 0.26;
+    sl.mesh.visible = true;
+    sl.mesh.material.color.setHex(color);
+    sl.mesh.material.opacity = 0.9;
+    sl.mesh.position.set(pos.x + Math.sin(yaw) * range * 0.5, y, pos.z + Math.cos(yaw) * range * 0.5);
+    sl.mesh.rotation.order = 'YXZ';
+    sl.mesh.rotation.set(-Math.PI / 2, yaw, 0); // 先绕 Y 转向，再放平，保证刀光贴地水平展开
+    sl.mesh.scale.set(0.32, range, 1);
+    return;
+  }
+}
+
+// 短闪光：让重击短暂照亮周围
+const flashPool = [];
+for (let i = 0; i < 3; i++) {
+  const light = new THREE.PointLight(0xffffff, 0, 6, 2);
+  scene.add(light);
+  flashPool.push({ light, life: 0, maxLife: 0.18, base: 0 });
+}
+function fxLight(pos, color, base = 12) {
+  for (const fl of flashPool) {
+    if (fl.life > 0) continue;
+    fl.life = fl.maxLife = 0.18; fl.base = base;
+    fl.light.color.setHex(color); fl.light.intensity = base; fl.light.position.copy(pos);
+    return;
+  }
+}
+
+function updateWeaponFx(dt) {
+  for (const sl of slashPool) {
+    if (sl.life <= 0) continue;
+    sl.life -= dt;
+    const k = 1 - clamp(sl.life / sl.maxLife, 0, 1);
+    sl.mesh.material.opacity = (1 - k) * 0.85;
+    sl.mesh.scale.x = 0.32 + k * 0.55;
+    if (sl.life <= 0) sl.mesh.visible = false;
+  }
+  for (const fl of flashPool) {
+    if (fl.life <= 0) continue;
+    fl.life -= dt;
+    fl.light.intensity = Math.max(0, fl.base * (fl.life / fl.maxLife));
+  }
+}
+
+// 一次命中：大粉尘 + 小星星 + 强武器加闪光。粒子颜色统一（puffs 单色），
+// 武器区分靠敌人染色 tint、星星大小和闪光，这比每件武器一色粒子更省、也更清楚。
+function spawnWeaponHitFx(shape, pos) {
+  const conf = weaponFx(shape);
+  if (!conf) return;
+  starFlash(pos.clone().add(new THREE.Vector3(0, 0.15, 0)), conf.big);
+  if (conf.light) fxLight(pos, conf.light, conf.big ? 16 : 9);
+}
+
+// 武器音色：按配色表 sfx 放一个声音。forceps 用 block、灭火器用 hit 是表里现成的，都能播。
+function weaponHitSound(shape) {
+  const conf = weaponFx(shape);
+  const sfx = conf && conf.sfx;
+  if (sfx === 'stab') AudioSys.stab();
+  else if (sfx === 'slice') AudioSys.slice();
+  else if (sfx === 'crackle') AudioSys.crackle();
+  else if (sfx === 'zap') AudioSys.zap();
+  else if (sfx === 'snap') AudioSys.snap();
+  else if (sfx === 'block') AudioSys.block();
+  else if (sfx === 'hit') AudioSys.hit(1.2, 'metal');
+}
+function weaponTrail(shape, yaw, range) {
+  const conf = weaponFx(shape);
+  slashTrail(player.pos, yaw, range, conf ? conf.color : 0xffffff);
+}
+
 /* 掉落心心：击倒后掉落，靠近自动拾取回血并累计红十字 */
 const hearts = [];
 function spawnHeart(pos, n = 1) {
@@ -1094,6 +1391,7 @@ const HAIR_DARK = [0x241d18, 0x2c2620, 0x1a1512, 0x35291f];
 const SKINS = [0xf5d0aa, 0xf0c8a2, 0xe8bc92, 0xfad8b8];
 
 function makeFace(headG, opt) {
+  if (opt.refined) return makeFaceRefined(headG, opt);
   const skin = M(opt.skin);
   const F = {};
   // 眼睛（眼白 + 虹膜 + 高光）
@@ -1158,32 +1456,142 @@ function makeFace(headG, opt) {
   return F;
 }
 
+/* 主角护士的精细脸部：更接近真人的五官比例与结构 */
+function makeFaceRefined(headG, opt) {
+  const skinMat = M(opt.skin, { roughness: 0.6 });
+  const F = {};
+  const irisMat = M(0x4a3a2e, { roughness: 0.35 });
+  for (const side of [-1, 1]) {
+    const eye = new THREE.Group();
+    eye.position.set(side * 0.056, 0.018, 0.136);
+    eye.rotation.y = side * 0.06;
+    const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.033, 14, 12), M(0xf7f4ee, { roughness: 0.22 }));
+    sclera.scale.set(1.35, 1.0, 0.42);
+    eye.add(sclera);
+    const iris = new THREE.Mesh(new THREE.SphereGeometry(0.016, 12, 10), irisMat);
+    iris.position.z = 0.0125;
+    iris.scale.z = 0.3;
+    eye.add(iris);
+    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.0068, 10, 8), M(0x1b1412, { roughness: 0.3 }));
+    pupil.position.z = 0.0148;
+    pupil.scale.z = 0.3;
+    eye.add(pupil);
+    const hl = new THREE.Mesh(new THREE.SphereGeometry(0.0032, 6, 6), M(0xffffff));
+    hl.position.set(0.0045, 0.0055, 0.0158);
+    eye.add(hl);
+    // 上睫毛线和下眼睑，让眼睛呈杏形
+    const lash = new THREE.Mesh(new THREE.BoxGeometry(0.084, 0.0075, 0.008), M(0x2f2320, { roughness: 0.7 }));
+    lash.position.set(0, 0.0295, 0.004);
+    lash.rotation.z = side * -0.06;
+    eye.add(lash);
+    const lowerLid = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.0032, 0.006), M(0xb98d7c, { roughness: 0.7 }));
+    lowerLid.position.set(0, -0.0255, 0.006);
+    eye.add(lowerLid);
+    headG.add(eye);
+    F[side < 0 ? 'eyeL' : 'eyeR'] = eye;
+
+    const brow = new THREE.Mesh(new THREE.CapsuleGeometry(0.0062, 0.052, 3, 6), M(opt.hair, { roughness: 0.8 }));
+    brow.position.set(side * 0.057, 0.056, 0.133);
+    brow.rotation.z = Math.PI / 2 + side * -0.1;
+    brow.rotation.y = side * 0.12;
+    headG.add(brow);
+
+    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.027, 10, 8), skinMat);
+    ear.position.set(side * 0.144, 0.004, 0.006);
+    ear.scale.set(0.55, 1.05, 0.8);
+    headG.add(ear);
+  }
+  // 鼻梁、鼻头与鼻翼
+  const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.021, 0.075, 0.02), skinMat);
+  bridge.position.set(0, 0.012, 0.145);
+  bridge.rotation.x = -0.1;
+  headG.add(bridge);
+  const tip = new THREE.Mesh(new THREE.SphereGeometry(0.0155, 10, 8), skinMat);
+  tip.position.set(0, -0.025, 0.156);
+  tip.scale.set(1, 0.85, 0.85);
+  headG.add(tip);
+  for (const side of [-1, 1]) {
+    const wing = new THREE.Mesh(new THREE.SphereGeometry(0.0092, 8, 6), skinMat);
+    wing.position.set(side * 0.0125, -0.031, 0.149);
+    wing.scale.set(1, 0.8, 0.9);
+    headG.add(wing);
+  }
+  // 上唇、下唇和唇线
+  const upperLip = new THREE.Mesh(new THREE.SphereGeometry(0.029, 12, 10), M(0xb96f63, { roughness: 0.55 }));
+  upperLip.position.set(0, -0.058, 0.145);
+  upperLip.scale.set(1.3, 0.34, 0.4);
+  headG.add(upperLip);
+  const lowerLip = new THREE.Mesh(new THREE.SphereGeometry(0.027, 12, 10), M(0xc47f74, { roughness: 0.55 }));
+  lowerLip.position.set(0, -0.0715, 0.146);
+  lowerLip.scale.set(1.1, 0.42, 0.44);
+  headG.add(lowerLip);
+  const lipLine = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.0035, 0.006), M(0x8c5046, { roughness: 0.7 }));
+  lipLine.position.set(0, -0.0668, 0.1522);
+  headG.add(lipLine);
+  // 嘴角微微上扬，避免面无表情
+  for (const side of [-1, 1]) {
+    const corner = new THREE.Mesh(new THREE.SphereGeometry(0.0042, 8, 6), M(0x8c5046, { roughness: 0.7 }));
+    corner.position.set(side * 0.0205, -0.0634, 0.1522);
+    headG.add(corner);
+  }
+  // 淡腮红
+  for (const side of [-1, 1]) {
+    const blush = new THREE.Mesh(new THREE.CircleGeometry(0.025, 12), M(0xe8a08c, { transparent: true, opacity: 0.24, roughness: 1 }));
+    blush.position.set(side * 0.085, -0.032, 0.121);
+    blush.rotation.y = side * 0.62;
+    headG.add(blush);
+  }
+  return F;
+}
+
 function makeHair(headG, style, hairColor) {
   const hm = M(hairColor, { roughness: 0.85 });
   const H = {};
-  if (style === 'nurseTied') { // 主角护士：盘起的低马尾，便于护理工作
-    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.172, 14, 12, 0, TAU, 0, Math.PI * 0.62), hm);
-    cap.position.set(0, 0.014, -0.012);
+  if (style === 'nurseTied') { // 主角护士：侧分刘海 + 低马尾
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.163, 18, 14, 0, TAU, 0, Math.PI * 0.62), hm);
+    cap.position.set(0, 0.016, -0.018);
+    cap.scale.set(1.02, 1.06, 0.99);
+    cap.castShadow = true;
     headG.add(cap);
-    const fringe = new THREE.Mesh(new THREE.SphereGeometry(0.112, 12, 8, 0, Math.PI, 0, Math.PI * 0.34), hm);
-    fringe.position.set(0, 0.068, 0.096);
-    fringe.scale.set(1, 0.72, 0.72);
+    // 斜向一侧的刘海，露出眉毛和额头
+    const fringe = new THREE.Mesh(new THREE.SphereGeometry(0.095, 14, 10), hm);
+    fringe.position.set(0.024, 0.118, 0.088);
+    fringe.scale.set(1.22, 0.4, 0.72);
+    fringe.rotation.z = -0.16;
     headG.add(fringe);
+    const fringeSide = new THREE.Mesh(new THREE.SphereGeometry(0.058, 12, 8), hm);
+    fringeSide.position.set(-0.093, 0.092, 0.082);
+    fringeSide.scale.set(0.8, 0.65, 0.66);
+    headG.add(fringeSide);
+    // 鬓角碎发：只到耳上，露出脸颊
     for (const side of [-1, 1]) {
-      const lock = new THREE.Mesh(new THREE.CapsuleGeometry(0.028, 0.095, 4, 8), hm);
-      lock.position.set(side * 0.145, -0.028, 0.004);
-      lock.rotation.z = side * -0.12;
+      const lock = new THREE.Mesh(new THREE.CapsuleGeometry(0.017, 0.07, 4, 8), hm);
+      lock.position.set(side * 0.139, -0.008, 0.028);
+      lock.rotation.z = side * -0.06;
+      lock.rotation.x = 0.08;
       headG.add(lock);
     }
-    const pony = new THREE.Mesh(new THREE.CapsuleGeometry(0.052, 0.16, 5, 9), hm);
-    pony.position.set(0, -0.015, -0.145);
-    pony.rotation.x = -0.42;
-    headG.add(pony);
-    const tie = new THREE.Mesh(new THREE.TorusGeometry(0.052, 0.012, 6, 12), M(0x2d8590));
-    tie.position.set(0, 0.015, -0.116);
-    tie.rotation.x = Math.PI / 2;
+    // 低马尾：从发带处向颈后垂下，可随走路摆动
+    const ponyPivot = new THREE.Group();
+    ponyPivot.position.set(0, -0.005, -0.13);
+    headG.add(ponyPivot);
+    const tail = new THREE.Mesh(new THREE.CapsuleGeometry(0.05, 0.13, 5, 10), hm);
+    tail.position.set(0, -0.06, -0.018);
+    tail.rotation.x = -0.35;
+    ponyPivot.add(tail);
+    const tail2 = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.11, 5, 9), hm);
+    tail2.position.set(0, -0.155, -0.052);
+    tail2.rotation.x = -0.18;
+    ponyPivot.add(tail2);
+    const tailTip = new THREE.Mesh(new THREE.ConeGeometry(0.028, 0.075, 8), hm);
+    tailTip.position.set(0, -0.242, -0.07);
+    tailTip.rotation.x = Math.PI;
+    ponyPivot.add(tailTip);
+    const tie = new THREE.Mesh(new THREE.TorusGeometry(0.048, 0.012, 6, 14), M(0x2d8590));
+    tie.position.set(0, 0.012, -0.128);
+    tie.rotation.x = Math.PI / 2 - 0.18;
     headG.add(tie);
-    H.pony = pony;
+    H.pony = ponyPivot;
   } else if (style === 'bob') { // 护士黑色齐肩发+发髻
     const dome = new THREE.Mesh(new THREE.SphereGeometry(0.172, 14, 12, 0, TAU, 0, Math.PI * 0.62), hm);
     dome.position.set(0, 0.015, -0.015);
@@ -1271,7 +1679,7 @@ function buildCharacter(role) {
 
   const isNurse = role === 'nurse' || role === 'playerNurse';
   const isPlayerNurse = role === 'playerNurse';
-  const skin = role === 'drunk' ? 0xe8b28e : isPlayerNurse ? 0xf0c8a2 : SKINS[randInt(0, SKINS.length - 1)];
+  const skin = role === 'drunk' ? 0xe8b28e : isPlayerNurse ? 0xe9b78e : SKINS[randInt(0, SKINS.length - 1)];
   const hairC = isNurse ? 0x241d18 : HAIR_DARK[randInt(0, HAIR_DARK.length - 1)];
   const female = isNurse || (role === 'family' && Math.random() < 0.45);
 
@@ -1280,9 +1688,10 @@ function buildCharacter(role) {
   const shoeC = isNurse ? 0xf8f8f5 : [0x2c2c30, 0x4a3a2c, 0x333a40][randInt(0, 2)];
   for (const side of [-1, 1]) {
     const hip = new THREE.Group();
-    hip.position.set(side * 0.125, 0.92, 0);
+    hip.position.set(side * (isPlayerNurse ? 0.112 : 0.125), 0.92, 0);
     // 大腿
-    const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(role === 'boss' ? 0.085 : 0.068, 0.3, 4, 8), M(pantsC));
+    const thighR = isPlayerNurse ? 0.06 : role === 'boss' ? 0.085 : 0.068;
+    const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(thighR, isPlayerNurse ? 0.34 : 0.3, 4, 10), M(pantsC));
     thigh.position.y = -0.2;
     thigh.castShadow = true;
     hip.add(thigh);
@@ -1290,7 +1699,8 @@ function buildCharacter(role) {
     const knee = new THREE.Group();
     knee.position.y = -0.42;
     hip.add(knee);
-    const shin = new THREE.Mesh(new THREE.CapsuleGeometry(role === 'boss' ? 0.075 : 0.06, 0.3, 4, 8), M(pantsC));
+    const shinR = isPlayerNurse ? 0.052 : role === 'boss' ? 0.075 : 0.06;
+    const shin = new THREE.Mesh(new THREE.CapsuleGeometry(shinR, isPlayerNurse ? 0.32 : 0.3, 4, 10), M(pantsC));
     shin.position.y = -0.2;
     shin.castShadow = true;
     knee.add(shin);
@@ -1300,6 +1710,12 @@ function buildCharacter(role) {
     foot.castShadow = true;
     knee.add(foot);
     if (isPlayerNurse) {
+      // 圆头护士鞋，避免方盒状的脚
+      const toe = new THREE.Mesh(new THREE.SphereGeometry(0.064, 12, 10), M(shoeC, { roughness: 0.58 }));
+      toe.position.set(0, -0.442, 0.155);
+      toe.scale.set(1.0, 0.62, 0.72);
+      toe.castShadow = true;
+      knee.add(toe);
       const sole = new THREE.Mesh(new THREE.BoxGeometry(0.134, 0.025, 0.252), M(0x52646a, { roughness: 0.8 }));
       sole.position.set(0, -0.478, 0.05);
       knee.add(sole);
@@ -1317,7 +1733,7 @@ function buildCharacter(role) {
   /* ---- 骨盆 ---- */
   const pelvis = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 10), M(pantsC));
   pelvis.position.y = 0.98;
-  pelvis.scale.set(1, 0.72, 0.75);
+  pelvis.scale.set(isPlayerNurse ? 1.04 : 1, isPlayerNurse ? 0.74 : 0.72, isPlayerNurse ? 0.8 : 0.75);
   pelvis.castShadow = true;
   root.add(pelvis);
 
@@ -1335,51 +1751,64 @@ function buildCharacter(role) {
       const darkTrim = M(0x2d6878, { roughness: 0.74 });
       rig.mats.push(scrub, scrubLight);
 
-      // 结构化上衣：短袖刷手服上身 + 过髋下摆，与骨盆相接
-      const chest = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 14), scrub);
-      chest.position.set(0, 0.2, 0);
-      chest.scale.set(1.13, 1.23, 0.77);
-      chest.castShadow = true;
-      upper.add(chest);
-      const hem = new THREE.Mesh(new THREE.LatheGeometry([
-        new THREE.Vector2(0.225, -0.29), new THREE.Vector2(0.24, -0.24),
-        new THREE.Vector2(0.235, -0.08), new THREE.Vector2(0.21, 0.04),
-      ], 18), scrub);
-      hem.position.y = -0.025;
-      hem.scale.z = 0.76;
-      hem.castShadow = true;
-      upper.add(hem);
-      const backPatch = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.092, 0.012), piping);
-      backPatch.position.set(0, 0.275, -0.17);
+      // 一整片车削成型的刷手服：下摆、髋、收腰、胸廓、溜肩，接近真人比例
+      const body = new THREE.Mesh(new THREE.LatheGeometry([
+        new THREE.Vector2(0.196, -0.31), new THREE.Vector2(0.213, -0.27),
+        new THREE.Vector2(0.208, -0.19), new THREE.Vector2(0.190, -0.11),
+        new THREE.Vector2(0.176, -0.03), new THREE.Vector2(0.180, 0.05),
+        new THREE.Vector2(0.193, 0.13), new THREE.Vector2(0.206, 0.23),
+        new THREE.Vector2(0.207, 0.29), new THREE.Vector2(0.196, 0.35),
+        new THREE.Vector2(0.172, 0.395), new THREE.Vector2(0.130, 0.428),
+        new THREE.Vector2(0.075, 0.448),
+      ], 24), scrub);
+      body.scale.z = 0.74;
+      body.castShadow = true;
+      upper.add(body);
+      // 下摆压线
+      const hemLine = new THREE.Mesh(new THREE.TorusGeometry(0.197, 0.006, 6, 24), piping);
+      hemLine.position.y = -0.305;
+      hemLine.rotation.x = Math.PI / 2;
+      hemLine.scale.y = 0.74;
+      upper.add(hemLine);
+      // 收腰处的浅色滚边
+      const waistLine = new THREE.Mesh(new THREE.TorusGeometry(0.177, 0.007, 6, 24), darkTrim);
+      waistLine.position.y = -0.03;
+      waistLine.rotation.x = Math.PI / 2;
+      waistLine.scale.y = 0.74;
+      upper.add(waistLine);
+
+      // 背部医疗十字
+      const backPatch = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.09, 0.012), piping);
+      backPatch.position.set(0, 0.24, -0.148);
       upper.add(backPatch);
-      const backCrossH = new THREE.Mesh(new THREE.BoxGeometry(0.054, 0.013, 0.009), darkTrim);
-      const backCrossV = new THREE.Mesh(new THREE.BoxGeometry(0.013, 0.054, 0.009), darkTrim);
-      backCrossH.position.set(0, 0.275, -0.18);
+      const backCrossH = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.012, 0.009), darkTrim);
+      const backCrossV = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.052, 0.009), darkTrim);
+      backCrossH.position.set(0, 0.24, -0.156);
       backCrossV.position.copy(backCrossH.position);
       upper.add(backCrossH, backCrossV);
 
       // V 领、前襟和双口袋
       for (const side of [-1, 1]) {
-        const collar = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.145, 0.018), piping);
-        collar.position.set(side * 0.036, 0.386, 0.145);
-        collar.rotation.z = side * -0.39;
+        const collar = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.135, 0.016), piping);
+        collar.position.set(side * 0.034, 0.388, 0.121);
+        collar.rotation.z = side * -0.42;
         upper.add(collar);
-        const pocket = new THREE.Mesh(new THREE.BoxGeometry(0.086, 0.085, 0.014), scrubLight);
-        pocket.position.set(side * 0.135, 0.105, 0.155);
+        const pocket = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.08, 0.014), scrubLight);
+        pocket.position.set(side * 0.122, 0.09, 0.138);
         upper.add(pocket);
-        const pocketEdge = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.012, 0.016), piping);
-        pocketEdge.position.set(side * 0.135, 0.151, 0.164);
+        const pocketEdge = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.011, 0.016), piping);
+        pocketEdge.position.set(side * 0.122, 0.134, 0.146);
         upper.add(pocketEdge);
       }
-      const placket = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.24, 0.012), darkTrim);
-      placket.position.set(0, 0.19, 0.169);
+      const placket = new THREE.Mesh(new THREE.BoxGeometry(0.013, 0.22, 0.012), darkTrim);
+      placket.position.set(0, 0.17, 0.150);
       upper.add(placket);
 
-      // 袖口与肩部压线，增强制服轮廓
+      // 侧缝，让制服轮廓更利落
       for (const side of [-1, 1]) {
-        const seam = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.31, 0.012), scrubLight);
-        seam.position.set(side * 0.211, 0.19, 0.132);
-        seam.rotation.z = side * 0.04;
+        const seam = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.3, 0.014), scrubLight);
+        seam.position.set(side * 0.196, 0.17, 0.03);
+        seam.rotation.z = side * 0.05;
         upper.add(seam);
       }
     } else {
@@ -1507,12 +1936,13 @@ function buildCharacter(role) {
   const sleeveC = isPlayerNurse ? 0x438291 : role === 'nurse' ? 0xf2a0b5 : role === 'chief' || role === 'boss' ? 0xf2f2ec : role === 'drunk' ? 0x5c8a4e : null;
   for (const side of [-1, 1]) {
     const shoulder = new THREE.Group();
-    shoulder.position.set(side * (role === 'boss' ? 0.3 : 0.245), 0.46, 0);
+    shoulder.position.set(side * (isPlayerNurse ? 0.20 : role === 'boss' ? 0.3 : 0.245), isPlayerNurse ? 0.37 : 0.46, 0);
     // 肩球
-    const shoulderBall = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), M(sleeveC || 0x8a9aa5));
+    const shoulderBall = new THREE.Mesh(new THREE.SphereGeometry(isPlayerNurse ? 0.06 : 0.06, 12, 10), M(sleeveC || 0x8a9aa5));
     shoulderBall.castShadow = true;
+    if (isPlayerNurse) shoulderBall.scale.set(1.1, 0.9, 1.0);
     shoulder.add(shoulderBall);
-    const upperArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.048, 0.18, 4, 8), M(sleeveC || 0x8a9aa5));
+    const upperArm = new THREE.Mesh(new THREE.CapsuleGeometry(isPlayerNurse ? 0.043 : 0.048, 0.18, 4, 10), M(sleeveC || 0x8a9aa5));
     upperArm.position.y = -0.12;
     upperArm.castShadow = true;
     shoulder.add(upperArm);
@@ -1527,15 +1957,33 @@ function buildCharacter(role) {
     elbow.position.y = -0.25;
     shoulder.add(elbow);
     const foreC = (role === 'chief' || role === 'boss') ? 0xf2f2ec : (isNurse || role === 'family' || role === 'drunk') ? skin : 0x8a9aa5;
-    const forearm = new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.16, 4, 8), M(foreC));
+    const forearm = new THREE.Mesh(new THREE.CapsuleGeometry(isPlayerNurse ? 0.036 : 0.042, isPlayerNurse ? 0.17 : 0.16, 4, 10), M(foreC));
     forearm.position.y = -0.11;
     forearm.castShadow = true;
     elbow.add(forearm);
     const hand = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), M(skin));
     hand.position.y = -0.23;
-    hand.scale.set(0.85, 1.1, 0.75);
+    hand.scale.set(isPlayerNurse ? 0.75 : 0.85, isPlayerNurse ? 1.0 : 1.1, isPlayerNurse ? 0.62 : 0.75);
     hand.castShadow = true;
     elbow.add(hand);
+    if (isPlayerNurse) {
+      // 手掌、四指与拇指，让手的轮廓更像真人
+      const palm = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.075, 0.038), M(skin, { roughness: 0.66 }));
+      palm.position.set(0, -0.278, 0.008);
+      palm.rotation.x = -0.06;
+      elbow.add(palm);
+      for (let f = 0; f < 4; f++) {
+        const long = f === 1 || f === 2;
+        const finger = new THREE.Mesh(new THREE.CapsuleGeometry(0.0105, long ? 0.045 : 0.036, 3, 6), M(skin, { roughness: 0.66 }));
+        finger.position.set((f - 1.5) * 0.019, long ? -0.324 : -0.318, 0.006);
+        finger.rotation.x = -0.12;
+        elbow.add(finger);
+      }
+      const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.013, 0.032, 3, 6), M(skin, { roughness: 0.66 }));
+      thumb.position.set(side * -0.044, -0.262, 0.016);
+      thumb.rotation.z = side * 0.7;
+      elbow.add(thumb);
+    }
     elbow.rotation.x = -0.22;
     upper.add(shoulder);
     rig[side < 0 ? 'armL' : 'armR'] = shoulder;
@@ -1544,30 +1992,45 @@ function buildCharacter(role) {
 
   /* ---- 头 ---- */
   const headG = new THREE.Group();
-  headG.position.y = 0.72;               // 下调头部，缩短下巴与肩膀的间距
+  headG.position.y = isPlayerNurse ? 0.70 : 0.72;   // 主角头略小、脖子更短，接近真人比例
   upper.add(headG);
   rig.head = headG;
   const headMat = M(skin, { roughness: 0.62 });
   rig.mats.push(headMat);
-  // 脖子：加长并上下贯穿，上端插入头球、下端埋入肩/领口，头身自然相连
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.08, 0.38, 12), M(skin, { roughness: 0.65 }));
-  neck.position.y = -0.18;
+  // 脖子：主角使用更细更短的颈部，避免卡通长颈
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(isPlayerNurse ? 0.048 : 0.062, isPlayerNurse ? 0.068 : 0.08, isPlayerNurse ? 0.22 : 0.38, isPlayerNurse ? 16 : 12), M(skin, { roughness: 0.65 }));
+  neck.position.y = isPlayerNurse ? -0.152 : -0.18;
   neck.castShadow = true;
   headG.add(neck);
   // 锁骨过渡：填补脖根与肩之间的断层
   const clavicle = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 8), M(skin, { roughness: 0.66 }));
-  clavicle.position.y = -0.31;
-  clavicle.scale.set(1.15, 0.5, 0.72);
+  clavicle.position.y = isPlayerNurse ? -0.245 : -0.31;
+  clavicle.scale.set(isPlayerNurse ? 1.4 : 1.15, isPlayerNurse ? 0.32 : 0.5, isPlayerNurse ? 0.8 : 0.72);
   clavicle.castShadow = true;
-  headG.add(clavicle);
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.165, 16, 14), headMat);
+  if (!isPlayerNurse) headG.add(clavicle);   // 主角的锁骨由衣服轮廓衔接，避免脖子下面出现白色圆环
+  const head = new THREE.Mesh(new THREE.SphereGeometry(isPlayerNurse ? 0.155 : 0.165, isPlayerNurse ? 20 : 16, isPlayerNurse ? 18 : 14), headMat);
   head.castShadow = true;
   headG.add(head);
   rig.headMesh = head;
+  if (isPlayerNurse) {
+    // 拉长头型，补上下颌、下巴，摆脱正球形的头
+    head.scale.set(0.94, 1.05, 0.99);
+    const jaw = new THREE.Mesh(new THREE.SphereGeometry(0.112, 16, 12), headMat);
+    jaw.position.set(0, -0.07, 0.012);
+    jaw.scale.set(0.95, 0.75, 0.9);
+    jaw.castShadow = true;
+    headG.add(jaw);
+    const chin = new THREE.Mesh(new THREE.SphereGeometry(0.04, 12, 10), headMat);
+    chin.position.set(0, -0.128, 0.055);
+    chin.scale.set(1.15, 0.72, 0.85);
+    chin.castShadow = true;
+    headG.add(chin);
+  }
 
   // 脸
   const faceOpt = {
     skin, hair: hairC,
+    refined: isPlayerNurse,
     angry: !isNurse,
     smile: isNurse,
     blush: isNurse || role === 'drunk',
@@ -1667,40 +2130,40 @@ function buildCharacter(role) {
     const clipPin = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.006, 0.012), M(0xe6c989, { metalness: 0.55, roughness: 0.34 }));
     clipPin.position.y = -0.012;
     hairClip.add(clipBar, clipPin);
-    hairClip.position.set(0.105, 0.105, 0.105);
-    hairClip.rotation.z = -0.32;
+    hairClip.position.set(0.092, 0.088, 0.078);
+    hairClip.rotation.z = -0.35;
     headG.add(hairClip);
 
     // 胸牌、笔和连续软管听诊器
     const badgeTex = makeTextTexture('实习护士', { w: 256, h: 128, bg: '#f9fbf8', color: '#225c72', font: 'bold 48px "Microsoft YaHei", sans-serif', border: '#6ca5ae' });
     const badgeFrame = new THREE.Mesh(new THREE.BoxGeometry(0.151, 0.088, 0.014), M(0xdde9e5, { roughness: 0.5 }));
-    badgeFrame.position.set(0.062, 0.205, 0.174);
+    badgeFrame.position.set(0.06, 0.20, 0.147);
     upper.add(badgeFrame);
     const badge = new THREE.Mesh(new THREE.PlaneGeometry(0.137, 0.071), new THREE.MeshBasicMaterial({ map: badgeTex, transparent: true, side: THREE.DoubleSide }));
-    badge.position.set(0.062, 0.205, 0.182);
+    badge.position.set(0.06, 0.20, 0.155);
     upper.add(badge);
     const pen = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.12, 7), M(0x244b67, { roughness: 0.4, metalness: 0.16 }));
-    pen.position.set(-0.185, 0.19, 0.165);
-    pen.rotation.z = -0.12;
+    pen.position.set(-0.118, 0.14, 0.145);
+    pen.rotation.z = -0.15;
     upper.add(pen);
     const tubeMat = M(0x263c46, { roughness: 0.58, metalness: 0.12 });
     const tubePath = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-0.102, 0.39, 0.13),
-      new THREE.Vector3(-0.135, 0.29, 0.168),
-      new THREE.Vector3(-0.15, 0.12, 0.182),
-      new THREE.Vector3(-0.08, 0.055, 0.19),
-      new THREE.Vector3(0.035, 0.075, 0.19),
-      new THREE.Vector3(0.095, 0.16, 0.176),
+      new THREE.Vector3(-0.092, 0.40, 0.118),
+      new THREE.Vector3(-0.125, 0.30, 0.15),
+      new THREE.Vector3(-0.14, 0.15, 0.157),
+      new THREE.Vector3(-0.07, 0.09, 0.16),
+      new THREE.Vector3(0.035, 0.105, 0.16),
+      new THREE.Vector3(0.092, 0.19, 0.15),
     ]);
     upper.add(new THREE.Mesh(new THREE.TubeGeometry(tubePath, 20, 0.009, 6, false), tubeMat));
     for (const side of [-1, 1]) {
       const earTip = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 6), M(0xd3d9dc, { metalness: 0.55, roughness: 0.3 }));
-      earTip.position.set(side * 0.104, 0.39, 0.13);
+      earTip.position.set(side * 0.09, 0.40, 0.115);
       upper.add(earTip);
     }
     const diaphragm = new THREE.Mesh(new THREE.CylinderGeometry(0.033, 0.033, 0.014, 14), M(0xbac8c9, { metalness: 0.68, roughness: 0.28 }));
     diaphragm.rotation.x = Math.PI / 2;
-    diaphragm.position.set(-0.08, 0.055, 0.199);
+    diaphragm.position.set(-0.055, 0.095, 0.166);
     upper.add(diaphragm);
 
     // 运动手表与织物腰带
@@ -1710,10 +2173,10 @@ function buildCharacter(role) {
     const watchFace = new THREE.Mesh(new THREE.BoxGeometry(0.057, 0.043, 0.012), M(0x27363b, { metalness: 0.35, roughness: 0.28 }));
     watchFace.position.set(0, -0.125, 0.05);
     rig.elbowL.add(watchFace);
-    const belt = new THREE.Mesh(new THREE.TorusGeometry(0.226, 0.012, 6, 18), M(0x2e6d78, { roughness: 0.65 }));
-    belt.position.y = -0.275;
+    const belt = new THREE.Mesh(new THREE.TorusGeometry(0.196, 0.008, 6, 20), M(0x2e6d78, { roughness: 0.65 }));
+    belt.position.y = -0.03;
     belt.rotation.x = Math.PI / 2;
-    belt.scale.set(1, 0.76, 1);
+    belt.scale.set(1, 0.74, 1);
     upper.add(belt);
   }
   // 科长眼镜
@@ -2013,7 +2476,7 @@ function setupTouchUI() {
   if (!isTouch) return;
   const joyZone = $('joyZone'), joyBase = $('joyBase'), joyKnob = $('joyKnob');
   let joyId = null, baseCX = 0, baseCY = 0;
-  const JOY_R = 44;
+  const JOY_R = 64;
 
   const setKnob = (dx, dy) => {
     joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
@@ -2041,6 +2504,7 @@ function setupTouchUI() {
       setKnob(dx, dy);
       touchInput.moveX = dx / JOY_R;
       touchInput.moveY = dy / JOY_R;
+      touchInput.run = len >= JOY_R * 0.84;
     }
   }, { passive: false });
 
@@ -2050,6 +2514,7 @@ function setupTouchUI() {
       joyId = null;
       setKnob(0, 0);
       touchInput.moveX = 0; touchInput.moveY = 0;
+      touchInput.run = false;
       touchInput.joyActive = false;
       joyZone.classList.remove('active');
     }
@@ -2094,13 +2559,61 @@ function setupTouchUI() {
   }
   bindBtn($('btnAtk'), () => { if (game.state === 'playing') tryAttack(); });
   bindBtn($('btnSpray'), () => { if (game.state === 'playing') tryExtinguisher(); });
-  bindBtn($('btnRun'), null, v => { touchInput.run = v; });
-  bindBtn($('btnAct'), null, v => { touchInput.act = v; });
-  bindBtn($('btnPickup'), () => { if (game.state === 'playing') pickupNearbyItem(); });
-  bindBtn($('btnItemUse'), () => { if (game.state === 'playing') useEquippedItem(); });
-  bindBtn($('btnItemDrop'), () => { if (game.state === 'playing') dropEquippedItem(); });
-  bindBtn($('btnInteract'), () => { if (game.state === 'playing') interactNearby(); });
-  bindBtn($('btnIncident'), () => { if (game.state === 'playing') startSandboxIncident(); });
+
+  // 一个情境动作键处理物品、交谈、护理和自由活动突发。
+  const actionBtn = $('btnInteract');
+  let actionTimer = null, incidentTimer = null, actionPressed = false;
+  let actionHeld = false, incidentTriggered = false, actionMode = 'interact';
+  const careTargetNearby = () => {
+    const task = TASKS[taskMgr.idx];
+    return taskMgr.phase === 'interact' && task?.target
+      && Math.hypot(player.pos.x - task.target.x, player.pos.z - task.target.z) <= 2.6;
+  };
+  const endAction = (e, cancelled = false) => {
+    e.preventDefault();
+    if (!actionPressed) return;
+    actionPressed = false;
+    clearTimeout(actionTimer); clearTimeout(incidentTimer);
+    touchInput.act = false;
+    actionBtn.classList.remove('pressed');
+    if (!cancelled && !actionHeld && !incidentTriggered && game.state === 'playing') {
+      if (actionMode === 'item') useEquippedItem();
+      else if (actionMode === 'pickup') pickupNearbyItem();
+      else interactNearby();
+    }
+    actionHeld = false; incidentTriggered = false;
+  };
+  actionBtn.addEventListener('touchstart', e => {
+    e.preventDefault();
+    if (game.state !== 'playing') return;
+    actionPressed = true; actionHeld = false; incidentTriggered = false;
+    const heldItem = !!player.equippedItem;
+    const nearbyItem = !heldItem && !!nearestPickupable(player.pos.x, player.pos.z, 1.8);
+    const atCareTarget = careTargetNearby();
+    actionMode = atCareTarget ? 'care' : heldItem ? 'item' : nearbyItem ? 'pickup' : 'interact';
+    actionBtn.classList.add('pressed');
+    if (actionMode === 'care') {
+      actionTimer = setTimeout(() => {
+        actionTimer = null;
+        if (actionPressed) { actionHeld = true; touchInput.act = true; }
+      }, 240);
+    } else if (actionMode === 'item') {
+      actionTimer = setTimeout(() => {
+        actionTimer = null;
+        if (actionPressed) { actionHeld = true; dropEquippedItem(); }
+      }, 430);
+    } else if (actionMode === 'interact' && game.mode === 'sandbox') {
+      incidentTimer = setTimeout(() => {
+        incidentTimer = null;
+        if (actionPressed && game.state === 'playing') {
+          incidentTriggered = true;
+          startSandboxIncident();
+        }
+      }, 540);
+    }
+  }, { passive: false });
+  actionBtn.addEventListener('touchend', e => endAction(e));
+  actionBtn.addEventListener('touchcancel', e => endAction(e, true));
 
   // 剧情对话点击推进（手机）
   dlg.root.addEventListener('touchstart', e => {
@@ -2116,6 +2629,26 @@ function updateTouchButtons() {
   if (!spray) return;
   spray.classList.toggle('ready', player.rage >= 100 && player.state !== 'spray');
   updateItemControls();
+  const action = $('btnInteract');
+  const task = TASKS[taskMgr.idx];
+  const atCareTarget = taskMgr.phase === 'interact' && task?.target
+    && Math.hypot(player.pos.x - task.target.x, player.pos.z - task.target.z) <= 2.6;
+  const held = player.equippedItem;
+  const nearby = !held && nearestPickupable(player.pos.x, player.pos.z, 1.8);
+  action.classList.toggle('ready', atCareTarget || !!held || !!nearby);
+  if (atCareTarget) {
+    action.querySelector('.em').textContent = '🩺';
+    action.querySelector('.lbl').textContent = '按住护理';
+  } else if (held) {
+    action.querySelector('.em').textContent = '🎒';
+    action.querySelector('.lbl').textContent = '使用';
+  } else if (nearby) {
+    action.querySelector('.em').textContent = '✋';
+    action.querySelector('.lbl').textContent = '拾取';
+  } else {
+    action.querySelector('.em').textContent = '💬';
+    action.querySelector('.lbl').textContent = '互动';
+  }
 }
 
 /* ---------------- 玩家（护士） ---------------- */
@@ -2128,7 +2661,7 @@ const player = {
   attackStep: 0, attackT: 0, attackQueued: false, attackHitDone: false,
   sprayT: 0, sprayTick: 0,
   combo: 0, comboT: 0, maxCombo: 0,
-  stunT: 0, walkPhase: 0, moving: false, invulnT: 0,
+  stunT: 0, walkPhase: 0, moving: false, invulnT: 0, stepT: 0,
   equippedItem: null,
 };
 
@@ -2170,16 +2703,31 @@ function playerAttackUpdate(dt) {
   const t = p.attackT;
   const r = p.rig;
   // 蓄力 → 挥臂 → 收招（躯干扭转）
+  // 三连：右勾 → 左勾 → 灭火器重击（双手，带前冲）
+  const smashHit = step === 2;
+  const arm = step === 1 ? r.armL : r.armR;
   if (t < hitAt) {
-    r.armR.rotation.x = lerp(r.armR.rotation.x, -2.5, 0.5);
-    r.upper.rotation.y = lerp(r.upper.rotation.y, 0.42, 0.35);
-    if (step > 0) r.armL.rotation.x = lerp(r.armL.rotation.x, -1.6 + step * 0.4, 0.4);
+    arm.rotation.x = lerp(arm.rotation.x, smashHit ? -2.8 : -2.5, 0.5);
+    r.upper.rotation.y = lerp(r.upper.rotation.y, smashHit ? 0.55 : 0.42, 0.35);
+    if (smashHit) r.armL.rotation.x = lerp(r.armL.rotation.x, -2.6, 0.5);
+    else if (step > 0) r.armL.rotation.x = lerp(r.armL.rotation.x, -1.6 + step * 0.4, 0.4);
   } else if (t < hitAt + 0.09) {
-    r.armR.rotation.x = lerp(r.armR.rotation.x, 0.85, 0.7);
+    arm.rotation.x = lerp(arm.rotation.x, smashHit ? 1.05 : 0.85, 0.7);
     r.upper.rotation.y = lerp(r.upper.rotation.y, -0.38, 0.6);
-    if (!p.attackHitDone) { p.attackHitDone = true; doPlayerHit(step); }
+    if (!p.attackHitDone) {
+      p.attackHitDone = true;
+      const f = playerForward();
+      const from = p.pos.clone();
+      p.pos.addScaledVector(f, smashHit ? 0.3 : 0.16); // 命中瞬间前冲，增强打击感
+      blockRoomWallCrossing(p.pos, from, p.pos);
+      // 手持武器时出刀光（没打中也看得到）
+      const held = p.equippedItem && p.equippedItem.def;
+      if (held && held.swing) weaponTrail(held.shape, p.yaw, held.swing.range);
+      doPlayerHit(step);
+    }
   } else {
-    r.armR.rotation.x = lerp(r.armR.rotation.x, 0, 0.22);
+    arm.rotation.x = lerp(arm.rotation.x, 0, 0.22);
+    if (smashHit) r.armL.rotation.x = lerp(r.armL.rotation.x, 0, 0.22);
     r.upper.rotation.y = lerp(r.upper.rotation.y, 0, 0.2);
   }
   if (t >= end) {
@@ -2194,40 +2742,65 @@ function playerAttackUpdate(dt) {
   }
 }
 
-const STEP_DMG = [22, 22, 36];
-const STEP_KNOCK = [3.2, 3.2, 7.5];
+const STEP_DMG = [22, 22, 40];
+const STEP_KNOCK = [3.2, 3.2, 8.5];
+
+// 手持场景武器（如灭火器）时，近战伤害与范围改用武器参数
+function equippedSwing() {
+  const it = player.equippedItem;
+  return it && it.def && it.def.swing ? it.def.swing : null;
+}
 
 function doPlayerHit(step) {
   const f = playerForward();
+  const w = equippedSwing();
+  const heavy = step === 2;
+  const rageSmash = heavy && !w && player.rage >= 100;
+  const range = (w ? w.range : 2.35) + (rageSmash ? 0.35 : 0);
+  const arc = w ? w.arc : (rageSmash ? 1.4 : 1.15);
+  const kind = (w || heavy) ? 'metal' : 'fist';
+  // 连击越高伤害越高，鼓励不断手
+  const comboScale = 1 + Math.min(0.4, Math.max(0, player.combo - 1) * 0.04);
+  const baseDmg = w ? w.damage * (heavy ? 1.25 : 1) : STEP_DMG[step];
+  const dmg = Math.round((rageSmash ? 52 : baseDmg) * comboScale);
+  const knock = (w ? w.knockback : STEP_KNOCK[step]) * (rageSmash ? 1.15 : 1);
   let hitAny = false;
   for (const e of enemies) {
     if (e.dead) continue;
     const d = e.pos.clone().sub(player.pos);
     d.y = 0;
     const dist = d.length();
-    if (dist > 2.35 + (e.def.radius || 0.42)) continue;
+    if (dist > range + (e.def.radius || 0.42)) continue;
     const ang = Math.abs(angleDiff(player.yaw, Math.atan2(d.x, d.z)));
-    if (ang > 1.15) continue;
+    if (ang > arc) continue;
     hitAny = true;
-    hitEnemy(e, STEP_DMG[step], f, STEP_KNOCK[step], step === 2);
+    hitEnemy(e, dmg, f, knock, heavy, false, w ? Object.assign({}, w, { shape: (player.equippedItem && player.equippedItem.def.shape) || null }) : null);
+    if (w) applyWeaponOnHit(e, w, f);
   }
   for (const npc of ambientNpcs) {
     if (npc.downT > 0) continue;
     const d = npc.pos.clone().sub(player.pos); d.y = 0;
     const dist = d.length();
-    if (dist > 2.35 + 0.42 || Math.abs(angleDiff(player.yaw, Math.atan2(d.x, d.z))) > 1.15) continue;
+    if (dist > range + 0.42 || Math.abs(angleDiff(player.yaw, Math.atan2(d.x, d.z))) > arc) continue;
     hitAny = true;
-    hitAmbientNPC(npc, f, STEP_DMG[step], STEP_KNOCK[step]);
+    hitAmbientNPC(npc, f, dmg, knock);
   }
   if (hitAny) {
     player.combo++;
     player.comboT = 3;
     player.maxCombo = Math.max(player.maxCombo, player.combo);
-    AudioSys.punch(step === 2 ? 1.4 : 1);
-    addRage(8);
-    shake(0.5 + step * 0.4);
-    hitStop(step === 2 ? 0.07 : 0.035);
-    if (step === 2) game.fovKick = 5;
+    AudioSys.hit((w || rageSmash) ? 1.4 : (heavy ? 1.2 : 1), kind);
+    AudioSys.combo(player.combo);
+    if (heavy) AudioSys.finisher();
+    addRage(w ? 12 : 8);
+    shake(0.5 + step * 0.4 + ((w || rageSmash) ? 0.3 : 0));
+    hitStop((w || rageSmash) ? 0.085 : (heavy ? 0.07 : 0.035));
+    if (heavy) game.fovKick = (w || rageSmash) ? 7 : 5;
+    if (rageSmash) {
+      player.rage = Math.max(0, player.rage - 40);
+      ui.rageHint.classList.remove('show');
+      centerPopup('灭火器重击！', 'rage', 900);
+    }
     if (player.combo >= 2) centerPopup(`连击 × ${player.combo}`, 'small', 700);
   } else {
     AudioSys.noise(0.06, 0.05, 1200);
@@ -2297,6 +2870,7 @@ function hurtPlayer(dmg, fromDir) {
   if (player.invulnT > 0 || game.state !== 'playing') return;
   player.hp -= dmg;
   player.invulnT = 0.35;
+  if (player.combo >= 3) centerPopup('连击中断', 'small', 600);
   player.combo = 0;
   AudioSys.hurt();
   shake(1.4);
@@ -2361,6 +2935,13 @@ function updatePlayer(dt) {
     animIdle(p.rig, performance.now() / 1000);
   }
 
+  // 脚步声：走路与奔跑节奏不同
+  p.stepT = (p.stepT || 0) - dt;
+  if (p.moving && p.stepT <= 0) {
+    p.stepT = wantRun ? 0.28 : 0.4;
+    AudioSys.footstep(wantRun);
+  }
+
   {
     const [tx, tz] = trimAt(p.pos.x, p.pos.z, 0.6);
     p.pos.x = tx; p.pos.z = tz;
@@ -2386,6 +2967,8 @@ function updatePlayer(dt) {
     p.pos.z = STATION.cz + dzs * k;
   }
 
+  // 第三下重击与喷射时露出灭火器；怒气满时保持握在手里
+  p.rig.extinguisher.visible = p.state === 'spray' || p.rage >= 100 || (p.state === 'attack' && p.attackStep === 2);
   p.rig.root.position.x = p.pos.x;
   p.rig.root.position.z = p.pos.z;
   p.rig.root.rotation.y = p.yaw;
@@ -2584,6 +3167,7 @@ function spawnEnemy(type, pos) {
     walkPhase: rand(0, TAU),
     wobblePhase: rand(0, TAU),
     blockFlash: 0, flash: 0,
+    slowT: 0, burnT: 0, burnTickT: 0,
     chargeCd: 5, chargeState: null, chargeDir: new THREE.Vector3(),
     radius: def.radius,
     label: null, barFill: null,
@@ -2687,9 +3271,12 @@ function startSandboxIncident() {
   AudioSys.roar();
 }
 
-function hitEnemy(e, dmg, dir, knock, heavy = false, fromSpray = false) {
+function hitEnemy(e, dmg, dir, knock, heavy = false, fromSpray = false, weaponEffect = null) {
   if (e.dead) return;
-  if (e.def.block && !fromSpray && Math.random() < 0.22 && e.state !== 'stagger') {
+  const vfxShape = weaponEffect && weaponEffect.shape;
+  if (vfxShape && weaponFx(vfxShape)) { e.fxTint = weaponFx(vfxShape).color; e.fxTintT = 0.16; }
+  // 重击会破防：第三下与武器挥击无视难缠患者的格挡；手术刀突刺(pierce)也直接破防
+  if (e.def.block && !fromSpray && !heavy && Math.random() < 0.22 && e.state !== 'stagger' && !(weaponEffect && weaponEffect.pierce)) {
     e.blockFlash = 0.2;
     AudioSys.block();
     scorePopup('格挡！', e.pos.clone().setY(1.9), 'block');
@@ -2698,18 +3285,30 @@ function hitEnemy(e, dmg, dir, knock, heavy = false, fromSpray = false) {
   }
   e.hp -= dmg;
   e.flash = 0.15;
+  if (heavy) e.flash = 0.22;
   if (knock > 0) e.knock.addScaledVector(dir, knock);
+  // 受击侧倾 + 相机反推：让拳拳到肉的方向感更明确
+  const side = dir.x * Math.cos(e.yaw) - dir.z * Math.sin(e.yaw);
+  e.lean = clamp((e.lean || 0) - side * (heavy ? 0.32 : 0.18), -0.42, 0.42);
+  kickCam(dir, heavy ? 0.085 : 0.045);
   if (e.def.boss) emitPapers(e.pos.clone().setY(1.5), 2);
   // 粉尘 + 星星迸射
   const hp = e.pos.clone().setY(1.3 * e.def.scale).addScaledVector(dir, -0.3);
   for (let i = 0; i < 6; i++) emit(puffs, hp, dir.clone().multiplyScalar(-1), rand(1.5, 3), 0.9, rand(0.2, 0.4));
-  starFlash(hp.clone().add(new THREE.Vector3(0, 0.15, 0)), heavy);
-  scorePopup('-' + dmg, hp.clone().add(new THREE.Vector3(0, 0.3, 0)), 'dmg');
+  if (vfxShape) {
+    // 武器命中：只放本武器星星/闪光，不再碰通用星星（旧写法会把同帧别的星星一起藏掉）
+    spawnWeaponHitFx(vfxShape, hp);
+  } else {
+    starFlash(hp.clone().add(new THREE.Vector3(0, 0.15, 0)), heavy);
+    if (heavy) starFlash(hp.clone().addScaledVector(dir, -0.22), true);
+  }
+  scorePopup('-' + dmg, hp.clone().add(new THREE.Vector3(0, 0.3, 0)), heavy ? 'crit' : 'dmg');
   if (e.hp <= 0) {
     killEnemy(e, dir);
   } else {
     e.state = 'stagger';
     e.stateT = heavy ? 0.5 : 0.22;
+    if (heavy) e.stateT = 0.55;
     e.chargeState = null;
   }
 }
@@ -2733,8 +3332,11 @@ function killEnemy(e, dir) {
   }
   lastKillTime = game.time;
   scorePopup(pop, e.pos.clone().setY(1.6), e.def.boss ? 'gold' : '');
+  AudioSys.hit(e.def.boss ? 1.5 : 1.1, 'heavy');
+  kickCam(dir, e.def.boss ? 0.12 : 0.06);
   shake(e.def.boss ? 2.2 : 1);
   hitStop(e.def.boss ? 0.12 : 0.05);
+  if (e.def.boss) game.fovKick = 6;
   spawnHeart(e.pos.clone(), e.def.boss ? 3 : 1);
 }
 
@@ -2785,16 +3387,51 @@ function updateEnemies(dt) {
     }
 
     // 受击闪红 / 格挡闪黄
+    e.fxTintT = Math.max(0, (e.fxTintT || 0) - dt);
     const emis = e.flash > 0 ? 0x882222 : (e.blockFlash > 0 ? 0x887722 : 0x000000);
     for (const m of r.mats) m.emissive.setHex(emis);
+    if (e.fxTintT > 0) for (const m of r.mats) m.emissive.setHex(e.fxTint); // 武器命中色盖过受击红
+
+    if (e.burnT > 0 && e.flash <= 0) for (const m of r.mats) m.emissive.setHex(0x884422); // 灼烧微光
+    else if (e.slowT > 0 && e.flash <= 0) for (const m of r.mats) m.emissive.setHex(0x1d3f70); // 镇静/麻痹冷蓝
+    // 灼烧（艾棒点燃）：每 0.5 秒跳一次伤害，不打断走位
+    if (e.burnT > 0) {
+      e.burnT -= dt;
+      e.burnTickT -= dt;
+      if (e.burnTickT <= 0) {
+        e.burnTickT = 0.5;
+        e.hp -= 4;
+        scorePopup('-4 燃', e.pos.clone().setY(1.6 * e.def.scale), 'dmg');
+        emit(puffs, e.pos.clone().setY(1.2 * e.def.scale), new THREE.Vector3(0, 1, 0), rand(0.8, 1.6), 0.5, 0.3);
+        if (e.hp <= 0) { killEnemy(e, dir); }
+      }
+      // 身上持续冒火星（只要还在烧）
+      e.burnFxT = (e.burnFxT || 0) - dt;
+      if (e.burnFxT <= 0) {
+        e.burnFxT = 0.12;
+        emit(puffs, e.pos.clone().setY(rand(0.35, 1.7) * e.def.scale), new THREE.Vector3(0, 1, 0), rand(0.8, 1.4), 0.5, rand(0.25, 0.45));
+      }
+    }
+    if (e.slowT > 0) e.slowT = Math.max(0, e.slowT - dt);
+    if (e.slowT > 0) {
+      e.slowFxT = (e.slowFxT || 0) - dt;
+      if (e.slowFxT <= 0) { e.slowFxT = 0.25; emit(puffs, e.pos.clone().setY(rand(0.2, 0.9) * e.def.scale), new THREE.Vector3(rand(-0.4, 0.4), 0.6, rand(-0.4, 0.4)), rand(0.4, 0.8), 0.4, rand(0.25, 0.45)); }
+    }
 
     e.cdT -= dt;
     e.stateT -= dt;
+    // 受击侧倾：快速偏转后回正
+    if (e.lean) {
+      r.root.rotation.z = e.lean;
+      e.lean *= Math.max(0, 1 - dt * 9);
+      if (Math.abs(e.lean) < 0.01) { e.lean = 0; r.root.rotation.z = 0; }
+    }
 
     switch (e.state) {
       case 'walk': {
         e.yaw = Math.atan2(dir.x, dir.z);
         let spd = e.def.speed;
+        if (e.slowT > 0) spd *= e.def.boss ? 0.72 : 0.52; // 镇静/麻痹减速
         if (e.def.wobble) {
           e.wobblePhase += dt * 3;
           const side = new THREE.Vector3(-dir.z, 0, dir.x).multiplyScalar(Math.sin(e.wobblePhase) * 0.8);
@@ -2806,6 +3443,7 @@ function updateEnemies(dt) {
         animWalk(r, e.walkPhase, e.def.wobble ? 1.25 : 1);
         if (dist < e.def.attackRange + 0.2 && e.cdT <= 0) {
           e.state = 'windup'; e.stateT = e.def.windup;
+          AudioSys.blip(320, 0.16, 'square', 0.045, 140); // 出手前的提示音
         }
         if (e.def.charge) {
           e.chargeCd -= dt;
@@ -3057,7 +3695,7 @@ function updateTaskHUD() {
     TH.icon.textContent = '✦';
     TH.title.textContent = game.mode === 'sandbox' ? '自由活动' : '准备接班';
     TH.sub.textContent = game.mode === 'sandbox'
-      ? (isTouch ? '自由探索 · 触屏可拾取/使用物品 · 与 NPC 交谈 · 触发突发' : '自由探索病区 · 交谈：F / 触发突发事件：T · 拾取：G')
+      ? (isTouch ? '外圈奔跑 · 情境键互动/拾取/使用 · 按住护理 · 长按丢下/触发突发' : '自由探索病区 · 交谈：F / 触发突发事件：T · 拾取：G')
       : '前往目标地点';
     TH.navBox.style.display = 'none'; TH.actBox.style.display = 'none';
     return;
@@ -3171,7 +3809,14 @@ function drawMinimap() {
 
 /* ---------------- 相机 ---------------- */
 let shakeT = 0;
+const camKick = new THREE.Vector3();
 function shake(v) { shakeT = Math.min(2.4, shakeT + v); }
+// 命中方向的反作用：相机沿反方向轻推一下，随后回弹
+function kickCam(dir, amt) {
+  camKick.x -= dir.x * amt;
+  camKick.z -= dir.z * amt;
+  camKick.y -= amt * 0.35;
+}
 
 function updateCamera(dt) {
   const dist = 4.6;
@@ -3201,6 +3846,11 @@ function updateCamera(dt) {
   if (shakeT > 0) {
     camera.position.x += rand(-1, 1) * shakeT * 0.05;
     camera.position.y += rand(-1, 1) * shakeT * 0.04;
+  }
+  if (camKick.lengthSq() > 0.000001) {
+    camera.position.add(camKick);
+    camKick.multiplyScalar(Math.max(0, 1 - dt * 7));
+    if (camKick.lengthSq() < 0.000001) camKick.set(0, 0, 0);
   }
   // 相机被拉近时同步缩小前视偏移、下移视点，保证角色始终在画面中
   const lookY = 1.35 - camPitch * 0.8 - occl * 0.9;
@@ -3267,11 +3917,12 @@ function resetGame() {
     item.mesh.rotation.set(0, 0, 0); item.mesh.scale.setScalar(1); item.mesh.visible = true;
     item.x = item.home.x; item.y = item.home.y; item.z = item.home.z;
     item.taken = false; item.inFlight = false; item.charges = null;
+    item.refillT = 0;
   }
   game.crosses = 0;
   Object.assign(player, {
     hp: 100, rage: 0, stamina: 100, state: 'normal', attackStep: 0, attackQueued: false,
-    combo: 0, maxCombo: 0, stunT: 0, invulnT: 0, attackT: 0,
+    combo: 0, maxCombo: 0, stunT: 0, invulnT: 0, attackT: 0, stepT: 0,
     equippedItem: null,
   });
   player.pos.set(0, 0, -2);
@@ -3280,6 +3931,7 @@ function resetGame() {
   updateCamera.smoothLook = undefined;
   player.rig.extinguisher.visible = false;
   player.rig.root.rotation.x = 0;
+  camKick.set(0, 0, 0);
   game.score = 0; game.time = 0; game.hitStop = 0; game.fovKick = 0;
   sandboxIncidentT = 0;
   Object.assign(eventMgr, createEventManager());
@@ -3391,6 +4043,7 @@ function loop() {
       updatePlayer(dt);
       updateEnemies(dt);
       updateThrownItems(dt);
+      updateWorldItems(dt);
       updateAmbientNPCs(dt);
       updateTasks(dt);
       updateTaskHUD();
@@ -3399,6 +4052,7 @@ function loop() {
       updatePoints(downPuffs, dt);
       updatePapers(dt);
       updateStarFx(dt);
+      updateWeaponFx(dt);
       updateHearts(dt);
     }
     updateCamera(rawDt);
@@ -3436,6 +4090,7 @@ function loop() {
     updateCamera(rawDt);
     updatePoints(spray, rawDt); updatePoints(puffs, rawDt); updatePoints(downPuffs, rawDt);
     updatePapers(rawDt); updateStarFx(rawDt);
+    updateWeaponFx(rawDt);
     for (const e of enemies) {
       if (e.dead) { e.rig.koStars.rotation.y += rawDt * 5; }
       else animIdle(e.rig, performance.now() / 1000);
@@ -3479,7 +4134,7 @@ function setupStartScreen() {
   }
   const tip = $('ctrlTip');
   if (tip) tip.innerHTML = isTouch
-    ? '横屏游玩 · 左侧摇杆移动，拖动转视角 · 靠近物品点 ✋ 拾取，再点 🎒 使用'
+    ? '横屏游玩 · 左侧摇杆移动，推至外圈奔跑 · 右侧滑动转视角 · 情境键点按互动或拾取/使用，护理时按住，持物长按丢下'
     : '自由活动：WASD 移动 · F 交谈 · T 突发事件 · G 拾取 / Q 使用 / X 丢下';
 }
 
@@ -3496,4 +4151,6 @@ $('btnSandbox').onclick = () => {
   AudioSys.init();
   startGame('sandbox');
 };
+
+
 loop();
