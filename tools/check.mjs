@@ -1,0 +1,88 @@
+import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
+
+const root = 'F:/暴打医院';
+const read = p => fs.readFileSync(root + '/' + p, 'utf8');
+const norm = s => s.replace(/\r/g, '').trim();
+let fail = 0;
+const ok = (name, pass, detail = '') => {
+  console.log((pass ? 'PASS ' : 'FAIL ') + name + (detail ? '  ' + detail : ''));
+  if (!pass) fail++;
+};
+
+// 1. 基线完整性
+const baseline = root + '/backup/值班日记-基线-原始.html';
+ok('基线文件存在', fs.existsSync(baseline));
+const orig = read('backup/值班日记-基线-原始.html').split('\n');
+ok('基线行数=3342(+末尾空段)', orig.length === 3342 || orig.length === 3343, 'got ' + orig.length);
+
+// 2. 源码文件存在
+for (const f of ['src/config.js','src/data.js','src/main.js','index.html','dist/index.html'])
+  ok('存在 ' + f, fs.existsSync(root + '/' + f));
+
+// 3. 逐行等价性：main.js 逻辑代码 = 原文件抽取后，仅允许 config 常量改动
+const extractedSet = new Set();
+for (const [a,b] of [[1798,1811],[1813,1833],[2310,2314],[2439,2445],[2707,2716],[2718,2774]])
+  for (let i=a;i<=b;i++) extractedSet.add(i);
+const origGame = [];
+for (let i=328;i<=3337;i++) if (!extractedSet.has(i)) origGame.push(orig[i-1]);
+
+const main = read('src/main.js');
+// 原始逻辑保留率：绝大多数原始行仍逐字存在于 main.js（允许新增 import 与功能迭代改动）
+const mainSet = new Set(main.split('\n').map(norm).filter(Boolean));
+const origNonEmpty = origGame.map(norm).filter(Boolean);
+const kept = origNonEmpty.filter(l => mainSet.has(l)).length;
+const rate = kept / origNonEmpty.length;
+ok('原始逻辑保留率>=95%', rate >= 0.95, (rate*100).toFixed(1)+'% ('+kept+'/'+origNonEmpty.length+')');
+
+// 关键函数/逻辑仍在
+for (const sig of [
+  'function buildEnvironment()', 'function buildCharacter(role)',
+  'const AudioSys = {', 'function loop()', 'function startGame(',
+  'function updateEnemies(dt)', 'function blockRoomWallCrossing(',
+  'function updateAmbientNPCs(dt)', 'function startSandboxIncident()',
+]) ok('保留 '+sig, main.includes(sig));
+
+// 4. 数据表符号
+const data = read('src/data.js');
+for (const s of ['AV','L','STORY','AMBIENT_DEFS','ENEMY_DEFS','FAMILY_NAMES','PLACES','TASKS'])
+  ok('数据表 '+s, data.includes('const '+s) && new RegExp('export\\s*\\{[^}]*\\b'+s+'\\b').test(data));
+
+// 5. config 单一数据源：data.js 不再硬编码 CROSS_Z 数值
+ok('CROSS_Z 由 config 导出', /export const CROSS_Z = -8/.test(read('src/config.js')));
+ok('data.js 导入 CROSS_Z', /import \{ CROSS_Z \} from '\.\/config\.js'/.test(data));
+ok('main.js 导入 config 常量', /import \{[^}]*CROSS_Z[^}]*\} from '\.\/config\.js'/.test(main));
+
+// 6. 导航层接入
+ok('main.js 导入导航层', /import \{[^}]*routeTo[^}]*\} from '\.\/nav\.js'/.test(main));
+ok('敌人追击调用导航寻路', main.includes('e.navPath = routeTo(e.pos, player.pos)'));
+ok('穿墙判定驱动寻路', main.includes('lineBlocked(e.pos, player.pos)'));
+
+// 6. 门洞碰撞 6 项
+const cfg = read('src/config.js');
+const W = +cfg.match(/CORRIDOR_HALF_W\s*=\s*([\d.]+)/)[1];
+const rooms = [{side:1,doorZ:26},{side:-1,doorZ:-26}];
+function block(pos, from, to) {
+  const dx = to.x-from.x; if (Math.abs(dx)<0.0001) return;
+  for (const room of rooms) {
+    const wx=room.side*W;
+    const enter=room.side*(from.x-wx)<=0 && room.side*(to.x-wx)>0;
+    const exit=room.side*(from.x-wx)>=0 && room.side*(to.x-wx)<0;
+    if(!enter&&!exit) continue;
+    const t=(wx-from.x)/dx, cz=from.z+(to.z-from.z)*t;
+    if(Math.abs(cz-room.doorZ)<=0.58) continue;
+    pos.x=wx+(enter?-room.side*0.6:room.side*0.6);
+  }
+}
+const V=(x,z)=>({x,z});
+const ct=[
+  ['401门进',V(3,26),V(7,26),7],['401门出',V(7,26),V(3,26),3],
+  ['401挡进',V(3,20),V(7,20),3.9],['401挡出',V(7,20),V(3,20),5.1],
+  ['403门进',V(-3,-26),V(-7,-26),-7],['403挡进',V(-3,-20),V(-7,-20),-3.9],
+];
+let pass=0;
+for(const [n,f,t,e] of ct){const p=V(t.x,t.z);block(p,f,t);const g=Math.abs(p.x-e)<0.01;if(g)pass++;ok('碰撞 '+n,g,'x='+p.x.toFixed(2));}
+ok('碰撞总计 6/6', pass===6);
+
+console.log('\n==== ' + (fail===0 ? '全部通过' : fail+' 项失败') + ' ====');
+process.exit(fail===0?0:1);

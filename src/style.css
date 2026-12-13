@@ -1,0 +1,232 @@
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #0c1210; overscroll-behavior: none; }
+  body { font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif; user-select: none; -webkit-user-select: none; touch-action: none; }
+  #gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+
+  #ui { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+
+  /* ===== HUD 顶部 ===== */
+  #topbar { position: absolute; top: 14px; left: 0; right: 0; display: flex; justify-content: center; }
+  #mission { background: rgba(8,12,10,0.55); color: #fff; padding: 7px 20px; border-radius: 18px; font-size: 15px; font-weight: bold; letter-spacing: 2px; box-shadow: 0 2px 8px rgba(0,0,0,.35); }
+  #waveinfo { color: #ffd75e; margin-left: 10px; font-size: 13px; }
+  #taskTop { text-align:center; }
+  #taskTitle { color:#fff; font-weight:bold; font-size:15px; letter-spacing:1px; }
+  #taskIcon { margin-right:4px; }
+  #taskSub { color:#bfe8d8; font-size:12px; margin-top:3px; letter-spacing:1px; text-shadow:0 1px 3px #000; }
+  /* 目标方向指示 */
+  #navBox { position:absolute; top:70px; left:50%; transform:translateX(-50%); display:flex; align-items:center; gap:8px;
+            background:rgba(8,12,10,.5); padding:5px 14px; border-radius:16px; color:#ffef8e; font-size:13px; font-weight:bold; text-shadow:0 1px 3px #000; }
+  #navArrow { display:inline-block; font-size:20px; transition:transform .12s linear; }
+  /* 互动进度条 */
+  #actBox { position:absolute; left:50%; bottom:22%; transform:translateX(-50%); width:min(360px,72vw); text-align:center; display:none; }
+  #actHint { color:#fff; font-size:16px; font-weight:bold; letter-spacing:2px; text-shadow:0 2px 6px #000; margin-bottom:8px; }
+  #actHint b { color:#ffd75e; }
+  #actTrack { height:14px; background:rgba(0,0,0,.55); border:1px solid rgba(255,255,255,.35); border-radius:8px; overflow:hidden; }
+  #actBar { height:100%; width:0%; background:linear-gradient(#7ee2e2,#2a9a9a); border-radius:8px; }
+  body.story #navBox, body.story #actBox { display:none !important; }
+  #contextHint { position:absolute; left:50%; bottom:18%; transform:translateX(-50%); display:none; color:#f4f7f2; background:rgba(8,12,10,.78); border:1px solid rgba(255,255,255,.22); border-radius:8px; padding:9px 14px; font-size:14px; text-shadow:0 1px 3px #000; white-space:nowrap; }
+  #contextHint.show { display:block; }
+  #contextHint b { color:#ffd75e; }
+  #gearHud { position:absolute; left:164px; bottom:104px; max-width:min(340px,60vw); padding:6px 11px; border:1px solid rgba(255,255,255,.16); border-radius:14px; color:#d8e5dc; background:rgba(8,12,10,.68); font-size:12px; text-shadow:0 1px 3px #000; }
+  #gearHud.equipped { color:#ffe08a; border-color:rgba(255,215,94,.42); }
+  #barkBox { position:absolute; left:50%; bottom:26%; transform:translate(-50%,8px); max-width:min(620px,90vw); display:none; padding:10px 16px; color:#fff; background:rgba(8,12,10,.82); border-left:3px solid #ffd75e; border-radius:4px; font-size:15px; text-shadow:0 1px 3px #000; text-align:center; }
+  #barkBox.show { display:block; animation:barkIn .18s ease-out; }
+  #barkName { color:#ffd75e; font-weight:bold; margin-right:8px; }
+  @keyframes barkIn { from { opacity:0; transform:translate(-50%,14px); } to { opacity:1; transform:translate(-50%,0); } }
+  #btnAct { display:none; }
+  body.touch.playing #btnAct { display:flex; left:max(378px,calc(env(safe-area-inset-left) + 370px)); top:154px; bottom:auto; width:64px; height:64px; font-size:24px; border-color:rgba(126,226,226,.6); }
+  body.touch.playing #btnPickup, body.touch.playing #btnItemUse, body.touch.playing #btnItemDrop { display:flex; }
+  #btnPickup { display:none; left:max(182px,calc(env(safe-area-inset-left) + 174px)); top:154px; bottom:auto; width:58px; height:58px; font-size:24px; }
+  #btnItemUse { display:none; left:max(250px,calc(env(safe-area-inset-left) + 242px)); top:154px; bottom:auto; width:60px; height:60px; font-size:24px; }
+  #btnItemDrop { display:none; left:max(318px,calc(env(safe-area-inset-left) + 310px)); top:154px; bottom:auto; width:52px; height:52px; font-size:21px; }
+  .tbtn.utility { opacity:.5; }
+  .tbtn.utility.ready, .tbtn.utility.available { opacity:1; }
+  #btnPickup.ready, #btnItemUse.ready { border-color:#ffd75e; box-shadow:0 0 16px rgba(255,215,94,.5),0 4px 14px rgba(0,0,0,.4); }
+  #btnItemDrop.available { border-color:rgba(255,215,94,.5); color:#ffe08a; }
+
+  #stars { position: absolute; top: 15px; right: 18px; font-size: 25px; letter-spacing: 3px; text-shadow: 0 2px 4px rgba(0,0,0,.5); }
+  .cross { color: rgba(255,255,255,0.22); transition: color .25s, transform .25s; display: inline-block; }
+  .cross.on { color: #ff3b52; transform: scale(1.1); text-shadow: 0 0 10px rgba(255,59,82,.75); }
+  .cross.big { font-size: 34px; }
+  .crossNum { color: #ff3b52; font-size: 20px; font-weight: 800; margin-left: 2px; text-shadow: 0 0 10px rgba(255,59,82,.6); }
+
+  /* ===== HUD 底部（桌面：小地图+血条并排在左下角；触屏：见 touch 段） ===== */
+  #minimapWrap { position: absolute; left: 18px; bottom: 16px; }
+  #bottom { position: absolute; left: 164px; bottom: 16px; display: flex; align-items: flex-end; gap: 14px; }
+  #bars { display: flex; flex-direction: column; gap: 7px; width: 240px; }
+  .bar { position: relative; height: 16px; background: rgba(0,0,0,0.55); border-radius: 9px; overflow: hidden; border: 1px solid rgba(255,255,255,0.25); }
+  .bar .fill { position: absolute; inset: 0; width: 100%; border-radius: 9px; transition: width .12s linear; }
+  #hpfill { background: linear-gradient(#7ee27e, #3aa53a); }
+  #ragefill { background: linear-gradient(#ffd75e, #e8a020); width: 0; }
+  #ragefill.full { background: linear-gradient(#ffef8e, #ffb020); animation: ragePulse .5s infinite alternate; }
+  @keyframes ragePulse { from { filter: brightness(1); } to { filter: brightness(1.5); } }
+  #stafill { background: linear-gradient(#7fb8e8, #3a7fb0); }
+  .bar .tag { position: absolute; left: 8px; top: 0; line-height: 16px; font-size: 11px; color: #fff; text-shadow: 0 1px 2px #000; font-weight: bold; }
+  #rageHint { color: #ffdf6e; font-size: 13px; font-weight: bold; text-shadow: 0 1px 3px #000; opacity: 0; transition: opacity .3s; }
+  #rageHint.show { opacity: 1; animation: blink .6s infinite alternate; }
+  @keyframes blink { from { opacity: .55; } to { opacity: 1; } }
+
+  #minimap { border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,.45); }
+
+  /* ===== 得分弹窗 ===== */
+  .popup { position: absolute; transform: translate(-50%, 0); color: #fff; font-weight: bold; font-size: 20px; text-shadow: 0 2px 4px rgba(0,0,0,.7); animation: floatUp 1.3s ease-out forwards; white-space: nowrap; }
+  .popup.gold { color: #ffd75e; font-size: 24px; }
+  .popup.block { color: #aee8ff; font-size: 15px; }
+  .popup.dmg { color: #fff; font-size: 16px; text-shadow: 0 0 3px #000, 0 0 4px rgba(0,0,0,.9), 1px 1px 0 #000; opacity: .95; }
+  @keyframes floatUp {
+    0% { opacity: 0; transform: translate(-50%, 0) scale(.6); }
+    15% { opacity: 1; transform: translate(-50%, -12px) scale(1.15); }
+    100% { opacity: 0; transform: translate(-50%, -75px) scale(1); }
+  }
+
+  #combo { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; }
+  .centerPopup { position: absolute; transform: translate(-50%, -50%); color: #fff; font-weight: 900; font-size: 40px; letter-spacing: 3px; text-shadow: 0 3px 8px rgba(0,0,0,.65); animation: comboPop 1s ease-out forwards; white-space: nowrap; }
+  .centerPopup.small { font-size: 26px; opacity: .92; animation-duration: .7s; }
+  .centerPopup.rage { color: #ff4a3c; font-size: 52px; animation-duration: 1.4s; }
+  .centerPopup.gold { color: #ffd75e; }
+  @keyframes comboPop {
+    0% { opacity: 0; transform: translate(-50%, -50%) scale(2.1); }
+    18% { opacity: 1; transform: translate(-50%, -50%) scale(1.08); }
+    75% { opacity: 1; }
+    100% { opacity: 0; transform: translate(-50%, -58%) scale(.95); }
+  }
+
+  /* ===== 敌人头顶标签 ===== */
+  .elabel { position: absolute; transform: translate(-50%, -100%); text-align: center; pointer-events: none; }
+  .elabel .ename { display: inline-block; background: rgba(8,10,8,0.72); color: #fff; font-size: 12px; font-weight: bold; padding: 2px 10px; border-radius: 10px; margin-bottom: 3px; white-space: nowrap; }
+  .elabel.elite .ename { color: #ffb066; border: 1px solid rgba(255,150,60,.4); }
+  .elabel.boss .ename { color: #ffdf6e; font-size: 15px; padding: 3px 14px; }
+  .elabel .ebar { width: 72px; height: 6px; background: rgba(0,0,0,0.6); border-radius: 4px; margin: 0 auto; overflow: hidden; border: 1px solid rgba(255,255,255,.3); }
+  .npcLabel { position:absolute; transform:translate(-50%,-100%); color:#eef5ee; background:rgba(8,12,10,.65); border:1px solid rgba(255,255,255,.18); border-radius:10px; padding:2px 8px; font-size:11px; white-space:nowrap; pointer-events:none; text-shadow:0 1px 3px #000; }
+  .elabel.boss .ebar { width: 110px; height: 8px; }
+  .ebarFill { height: 100%; width: 100%; background: linear-gradient(#ff7a5e, #d43a2a); transition: width .15s; }
+  .ebarFill.low { background: linear-gradient(#ff5e5e, #8a1010); animation: blink .4s infinite alternate; }
+
+  /* ===== 波次横幅 ===== */
+  #banner { position: absolute; top: 32%; left: 0; right: 0; text-align: center; opacity: 0; transform: translateY(-12px); transition: opacity .35s, transform .35s; }
+  #banner.show { opacity: 1; transform: translateY(0); }
+  .bMain { font-size: 44px; font-weight: 900; color: #fff; letter-spacing: 6px; text-shadow: 0 4px 14px rgba(0,0,0,.65); }
+  .bSub { font-size: 19px; color: #ffd75e; margin-top: 8px; letter-spacing: 3px; text-shadow: 0 2px 8px rgba(0,0,0,.6); }
+
+  #vignette { position: absolute; inset: 0; opacity: 0; background: radial-gradient(ellipse at center, transparent 42%, rgba(180,20,10,0.55) 100%); }
+
+  /* ===== 剧情对话框 ===== */
+  #dialog { position: absolute; left: 50%; bottom: max(28px, env(safe-area-inset-bottom)); transform: translate(-50%, 20px); width: min(760px, 94vw); display: none; pointer-events: auto; z-index: 5; opacity: 0; transition: opacity .25s, transform .25s; }
+  #dialog.show { display: block; opacity: 1; transform: translate(-50%, 0); }
+  #dlgSkip { position: absolute; top: -42px; right: 0; background: rgba(10,14,12,.85); color: #cfd8d2; font-size: 13px; padding: 5px 15px; border-radius: 13px; cursor: pointer; border: 1px solid rgba(255,255,255,.22); }
+  #dlgBox { display: flex; gap: 14px; background: linear-gradient(180deg, rgba(12,18,15,.93), rgba(8,12,10,.97)); border: 1px solid rgba(255,255,255,.18); border-radius: 14px; padding: 16px 18px; box-shadow: 0 8px 30px rgba(0,0,0,.55); cursor: pointer; }
+  #dlgAvatar { width: 64px; height: 64px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 34px; flex: none; border: 2px solid rgba(255,255,255,.25); box-shadow: inset 0 0 12px rgba(0,0,0,.4); }
+  #dlgMain { flex: 1; min-width: 0; }
+  #dlgName { color: #ffd75e; font-weight: bold; font-size: 15px; letter-spacing: 2px; margin-bottom: 6px; }
+  #dlgText { color: #f2f6f2; font-size: 16px; line-height: 1.65; min-height: 54px; text-shadow: 0 1px 2px #000; }
+  #dlgNext { color: #9ab8aa; font-size: 12px; text-align: right; margin-top: 4px; animation: blink .7s infinite alternate; }
+  body.story #touchUI { display: none !important; }
+  body.story #bottom, body.story #minimapWrap, body.story #stars { display: none; }
+
+  /* ===== 触屏操作 UI ===== */
+  #touchUI { display: none; }
+  body.touch.playing #touchUI { display: block; }
+
+  /* 虚拟摇杆 */
+  #joyZone { position: absolute; left: max(22px, env(safe-area-inset-left)); bottom: max(26px, env(safe-area-inset-bottom)); width: 150px; height: 150px; pointer-events: auto; border-radius: 50%; }
+  #joyBase { position: absolute; inset: 0; border-radius: 50%; background: radial-gradient(circle, rgba(255,255,255,.05) 40%, rgba(0,0,0,.3)); border: 2px solid rgba(255,255,255,.22); box-shadow: inset 0 0 18px rgba(0,0,0,.35); transition: border-color .15s, background .15s; }
+  #joyZone.active #joyBase { border-color: rgba(255,215,94,.6); background: radial-gradient(circle, rgba(255,215,94,.06) 40%, rgba(0,0,0,.35)); }
+  #joyKnob { position: absolute; left: 50%; top: 50%; width: 58px; height: 58px; margin: -29px 0 0 -29px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #fdfdfd, #b8c4be); box-shadow: 0 3px 10px rgba(0,0,0,.45); }
+  #joyZone .joyLabel { position: absolute; left: 50%; top: 50%; transform: translate(-50%, 14px); font-size: 10px; color: rgba(255,255,255,.45); letter-spacing: 2px; pointer-events: none; }
+
+  /* 动作按钮 */
+  .tbtn { position: absolute; border-radius: 50%; pointer-events: auto; display: flex; flex-direction: column; align-items: center; justify-content: center; background: radial-gradient(circle at 35% 30%, rgba(255,255,255,.16), rgba(0,0,0,.4)); border: 2px solid rgba(255,255,255,.28); box-shadow: 0 4px 14px rgba(0,0,0,.4); color: #fff; transition: transform .08s, filter .12s; }
+  .tbtn .em { line-height: 1; }
+  .tbtn .lbl { font-size: 10px; color: rgba(255,255,255,.8); margin-top: 2px; letter-spacing: 1px; }
+  .tbtn.pressed { transform: scale(.88); filter: brightness(1.6); }
+  #btnAtk { width: 96px; height: 96px; right: max(26px, env(safe-area-inset-right)); bottom: max(28px, env(safe-area-inset-bottom)); font-size: 40px; background: radial-gradient(circle at 35% 30%, rgba(255,120,90,.35), rgba(80,10,10,.5)); border-color: rgba(255,150,110,.5); }
+  #btnSpray { width: 66px; height: 66px; right: max(30px, env(safe-area-inset-right)); bottom: 138px; font-size: 26px; border-color: rgba(255,255,255,.25); filter: grayscale(.7) brightness(.75); }
+  #btnSpray.ready { filter: none; border-color: #ffd75e; box-shadow: 0 0 18px rgba(255,215,94,.55), 0 4px 14px rgba(0,0,0,.4); animation: ragePulse .6s infinite alternate; }
+  #btnRun { width: 62px; height: 62px; right: 138px; bottom: max(34px, env(safe-area-inset-bottom)); font-size: 24px; }
+  #btnInteract { width:62px; height:62px; right:28px; bottom:212px; font-size:25px; border-color:rgba(255,215,94,.55); }
+  #btnIncident { width:62px; height:62px; right:102px; bottom:212px; font-size:25px; border-color:rgba(255,130,100,.55); }
+
+  /* 触屏 HUD 重排：小地图去左上、血条组居中 */
+  body.touch #minimapWrap { position: absolute; top: 12px; left: 12px; bottom: auto; }
+  body.touch #gearHud { left:12px; top:154px; bottom:auto; max-width:160px; font-size:11px; }
+  body.touch #bottom { left: 50%; right: auto; transform: translateX(-50%); bottom: max(20px, env(safe-area-inset-bottom)); }
+  body.touch #bars { width: 200px; gap: 5px; }
+  body.touch .bar { height: 13px; }
+  body.touch .bar .tag { font-size: 10px; line-height: 13px; }
+  body.touch #minimap { width: 86px; height: 136px; }
+
+  /* ===== 竖屏提示 ===== */
+  #rotatePrompt { display: none; position: fixed; inset: 0; z-index: 100; background: #101a15; color: #e8f2ea; flex-direction: column; align-items: center; justify-content: center; gap: 18px; text-align: center; }
+  #rotatePrompt .ph { font-size: 74px; animation: rotAnim 1.6s ease-in-out infinite; }
+  @keyframes rotAnim { 0%, 20% { transform: rotate(0); } 55%, 80% { transform: rotate(90deg); } 100% { transform: rotate(90deg); } }
+  #rotatePrompt h2 { font-size: 24px; letter-spacing: 4px; }
+  #rotatePrompt p { font-size: 14px; color: #9ab8aa; }
+  @media (orientation: portrait) {
+    body.touch #rotatePrompt { display: flex; }
+    body.touch #overlay { display: none !important; }
+  }
+
+  /* ===== 遮罩界面 ===== */
+  #overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(5,10,8,0.82); pointer-events: auto; z-index: 10; }
+  .panel { text-align: center; color: #fff; padding: 34px 48px; background: rgba(12,20,16,0.85); border: 1px solid rgba(255,255,255,0.14); border-radius: 18px; box-shadow: 0 10px 50px rgba(0,0,0,.6); max-width: 94vw; max-height: 94vh; overflow-y: auto; }
+  .title { font-size: 58px; font-weight: 900; letter-spacing: 10px; color: #ffd75e; text-shadow: 0 4px 0 #8a5a10, 0 8px 30px rgba(255,180,40,.35); }
+  .subtitle { font-size: 16px; color: #bfe8d8; margin: 10px 0 20px; letter-spacing: 4px; }
+  .ctrls { display: grid; grid-template-columns: repeat(2, auto); gap: 8px 34px; justify-content: center; margin-bottom: 24px; font-size: 15px; color: #dfe8e2; text-align: left; }
+  .ctrls b { color: #ffd75e; font-weight: bold; margin-right: 6px; }
+  .btn { pointer-events: auto; cursor: pointer; font-size: 20px; font-weight: bold; letter-spacing: 4px; color: #1a120a; background: linear-gradient(#ffe08a, #ffb830); border: none; padding: 13px 52px; border-radius: 30px; box-shadow: 0 4px 0 #8a5a10, 0 8px 24px rgba(255,180,40,.4); transition: transform .12s; }
+  .btn:hover { transform: translateY(-2px) scale(1.03); }
+  .btn:active { transform: translateY(1px); }
+  .startActions { display:flex; justify-content:center; gap:12px; flex-wrap:wrap; }
+  .btn.alt { color:#eff5ef; background:rgba(35,57,47,.92); border:1px solid rgba(190,232,216,.5); box-shadow:0 4px 0 #14231c, 0 8px 24px rgba(0,0,0,.28); }
+  .tip { margin-top: 16px; font-size: 12px; color: #7fa89a; line-height: 1.7; }
+  .rtTitle { font-size: 42px; font-weight: 900; letter-spacing: 8px; color: #ffd75e; }
+  .rtTitle.lose { color: #ff6a5e; }
+  .rtSub { font-size: 15px; color: #bfe8d8; margin: 8px 0 14px; letter-spacing: 3px; }
+  .rtStars { margin-bottom: 12px; }
+  .statRow { display: flex; justify-content: space-between; gap: 60px; font-size: 17px; padding: 7px 0; border-bottom: 1px dashed rgba(255,255,255,.15); color: #dfe8e2; }
+  .statRow b { color: #ffd75e; font-size: 20px; }
+  .panel .btn { margin-top: 24px; }
+
+  /* 小屏适配 */
+  @media (max-width: 760px) {
+    .title { font-size: 42px; letter-spacing: 6px; }
+    .panel { padding: 26px 26px; }
+    .ctrls { gap: 6px 18px; font-size: 13px; }
+    .bMain { font-size: 34px; }
+    .centerPopup { font-size: 30px; }
+    .centerPopup.rage { font-size: 38px; }
+    #mission { font-size: 13px; padding: 5px 14px; }
+    #stars { font-size: 19px; top: 12px; right: 12px; }
+    #dialog { bottom: max(12px, env(safe-area-inset-bottom)); }
+    #dlgBox { padding: 12px 14px; }
+    #dlgAvatar { width: 50px; height: 50px; font-size: 26px; }
+    #dlgText { font-size: 14px; min-height: 44px; }
+    .statRow { gap: 24px; font-size: 14px; }
+    .rtTitle { font-size: 32px; }
+  }
+  /* 手机横屏（矮屏）菜单压缩 */
+  @media (max-height: 460px) {
+    .panel { padding: 14px 26px; }
+    .title { font-size: 34px; letter-spacing: 5px; text-shadow: 0 3px 0 #8a5a10; }
+    .subtitle { font-size: 12px; margin: 6px 0 10px; }
+    .ctrls { font-size: 12px; gap: 4px 16px; margin-bottom: 12px; }
+    .btn { font-size: 16px; padding: 10px 40px; }
+    .tip { margin-top: 8px; font-size: 10px; line-height: 1.5; }
+    .rtTitle { font-size: 26px; }
+    .rtSub { font-size: 12px; margin: 4px 0 8px; }
+    .statRow { font-size: 13px; padding: 4px 0; }
+    .statRow b { font-size: 16px; }
+    .cross.big { font-size: 26px; }
+  }
+  @media (max-width: 700px) and (orientation: landscape) {
+    #btnAtk { width:84px; height:84px; }
+    #btnSpray { width:58px; height:58px; bottom:126px; }
+    #btnRun { width:56px; height:56px; }
+    #btnInteract, #btnIncident { width:56px; height:56px; bottom:198px; }
+    #btnIncident { right:94px; }
+    #btnPickup { width:54px; height:54px; }
+    body.touch.playing #btnAct { width:58px; height:58px; left:max(378px,calc(env(safe-area-inset-left) + 370px)); }
+    #btnItemUse { width:56px; height:56px; left:max(246px,calc(env(safe-area-inset-left) + 238px)); }
+    #btnItemDrop { width:48px; height:48px; left:max(310px,calc(env(safe-area-inset-left) + 302px)); }
+  }
+  #cover { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(rgba(0,0,0,.25), transparent 30%, transparent 75%, rgba(0,0,0,.3)); }

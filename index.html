@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>值班日记 —— 实习护士动作模拟</title>
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="cover"></div>
+<div id="ui">
+  <div id="topbar">
+    <div id="taskTop">
+      <div id="mission"><span id="taskIcon">📋</span> <span id="taskTitle">准备接班</span><span id="waveinfo"></span></div>
+      <div id="taskSub">前往目标地点</div>
+    </div>
+  </div>
+  <div id="stars"></div>
+  <div id="navBox"><span id="navArrow">➤</span><span id="navText">目标</span></div>
+  <div id="actBox">
+    <div id="actHint">按住 <b>E</b> 进行操作</div>
+    <div id="actTrack"><div id="actBar"></div></div>
+  </div>
+  <div id="contextHint"></div>
+  <div id="gearHud">靠近场景物品按 G 拾取</div>
+  <div id="barkBox"><span id="barkName"></span><span id="barkText"></span></div>
+  <div id="minimapWrap"><canvas id="minimap" width="120" height="190"></canvas></div>
+  <div id="bottom">
+    <div id="bars">
+      <div class="bar"><div class="fill" id="hpfill"></div><span class="tag">体力</span></div>
+      <div class="bar"><div class="fill" id="ragefill"></div><span class="tag">怒气</span></div>
+      <div class="bar"><div class="fill" id="stafill"></div><span class="tag">奔跑</span></div>
+      <div id="rageHint">⚡ 怒气已满 —— 灭火器就绪！</div>
+    </div>
+  </div>
+  <div id="labels"></div>
+  <div id="popups"></div>
+  <div id="combo"></div>
+  <div id="banner"></div>
+  <div id="vignette"></div>
+
+  <!-- 触屏操作 -->
+  <div id="touchUI">
+    <div id="joyZone">
+      <div id="joyBase"></div>
+      <div id="joyKnob"></div>
+      <div class="joyLabel">移动</div>
+    </div>
+    <div class="tbtn" id="btnAtk"><span class="em">👊</span><span class="lbl">拍击</span></div>
+    <div class="tbtn" id="btnSpray"><span class="em">🧯</span><span class="lbl">灭火</span></div>
+    <div class="tbtn" id="btnRun"><span class="em">👟</span><span class="lbl">奔跑</span></div>
+    <div class="tbtn" id="btnAct"><span class="em">🩺</span><span class="lbl">护理</span></div>
+    <div class="tbtn utility" id="btnPickup"><span class="em">✋</span><span class="lbl">拾取</span></div>
+    <div class="tbtn utility" id="btnItemUse"><span class="em">🎒</span><span class="lbl">使用</span></div>
+    <div class="tbtn utility" id="btnItemDrop"><span class="em">↘</span><span class="lbl">丢下</span></div>
+    <div class="tbtn" id="btnInteract"><span class="em">💬</span><span class="lbl">交谈</span></div>
+    <div class="tbtn" id="btnIncident"><span class="em">🚨</span><span class="lbl">突发</span></div>
+  </div>
+
+  <!-- 剧情对话 -->
+  <div id="dialog">
+    <div id="dlgSkip">跳过 ▸▸</div>
+    <div id="dlgBox">
+      <div id="dlgAvatar">🌙</div>
+      <div id="dlgMain">
+        <div id="dlgName">旁白</div>
+        <div id="dlgText"></div>
+        <div id="dlgNext">点击继续 ▸</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 竖屏提示 -->
+<div id="rotatePrompt">
+  <div class="ph">📱</div>
+  <h2>请将手机横过来</h2>
+  <p>本游戏需要横屏游玩 · 点击「开始实习」后将自动全屏</p>
+</div>
+
+<div id="overlay">
+  <div class="panel">
+    <div class="title">值班日记</div>
+  <div class="subtitle">医院解压动作沙盒</div>
+    <div class="ctrls" id="ctrlsDesktop">
+      <div><b>W A S D</b> 移动</div>
+      <div><b>鼠标</b> 视角</div>
+      <div><b>E</b> 按住进行护理操作</div>
+      <div><b>F</b> 与附近 NPC 交谈</div>
+      <div><b>T</b> 触发突发事件（自由活动）</div>
+      <div><b>左键 / J</b> 安抚闹事者（三连）</div>
+      <div><b>右键 / K</b> 灭火器（怒气满时）</div>
+      <div><b>G / Q / X</b> 拾取 / 使用 / 丢下物品</div>
+      <div><b>Shift</b> 奔跑 · <b>P</b> 暂停</div>
+    </div>
+    <div class="ctrls" id="ctrlsTouch" style="display:none">
+      <div><b>左侧摇杆</b> 移动</div>
+      <div><b>右侧滑动</b> 转动视角</div>
+      <div><b>🩺 互动</b> 按住完成护理操作</div>
+      <div><b>💬 交谈</b> 与附近 NPC 交谈</div>
+      <div><b>👊 拍击</b> 安抚闹事者</div>
+      <div><b>🧯 灭火</b> 怒气满时点亮</div>
+      <div><b>✋ 拾取 · 🎒 使用 · ↘ 丢下</b> 场景物品</div>
+      <div><b>👟 奔跑</b> 按住加速</div>
+    </div>
+    <div class="startActions"><button class="btn" id="btnStart">开始实习</button><button class="btn alt" id="btnSandbox">自由活动</button></div>
+    <div class="tip" id="ctrlTip">自由探索病区、与 NPC 交谈，或按 T 触发突发事件<br>也可以进入实习任务体验完整剧情</div>
+  </div>
+</div>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>

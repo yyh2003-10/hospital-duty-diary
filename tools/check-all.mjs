@@ -1,0 +1,14 @@
+import { spawnSync } from 'node:child_process';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const scripts = ['check.mjs', 'check-nav.mjs', 'check-npc.mjs', 'check-events.mjs', 'check-items.mjs'];
+let failed = 0;
+for (const s of scripts) {
+  console.log('\n========== ' + s + ' ==========');
+  const r = spawnSync(process.execPath, [path.join(here, s)], { stdio: 'inherit' });
+  if (r.status !== 0) failed++;
+}
+console.log('\n########## ' + (failed === 0 ? '全部检查通过' : failed + ' 个检查失败') + ' ##########');
+process.exit(failed === 0 ? 0 : 1);
