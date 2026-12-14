@@ -29,6 +29,10 @@ if (hasBaseline) {
     // Stage 1 combat slice deliberately replaces these prototype poses and impact reactions.
     [2078,2095],[2207,2212],[2254,2254],[2272,2272],[2361,2361],
     [2513,2513],[2530,2530],[2567,2571],[2610,2625],[2653,2653],
+    // Three cross corridors (north/central/south wings) replace the single CROSS_Z corridor
+    // floor, walls, end caps and light fixtures with per-corridor loops in config/main.
+    [647,647],[656,656],[700,700],[703,704],[708,709],[714,715],[736,736],[745,746],[751,754],
+    [877,877],[881,881],[883,883],[971,971],[973,973],[2970,2970],[2973,2973],
   ])
     for (let i=a;i<=b;i++) extractedSet.add(i);
   const origGame = [];

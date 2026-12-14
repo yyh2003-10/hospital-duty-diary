@@ -2,8 +2,12 @@ import * as THREE from 'three';
 import { AV, L, STORY, AMBIENT_DEFS, CROWD_DEFS, ENEMY_DEFS, FAMILY_NAMES, PLACES, TASKS, EVENT_TEXT, ITEM_DEFS } from './data.js';
 import { createBrain, remember, tickBrain, decide, lineFor } from './npc.js';
 import { createEventManager, triggerEvent, pacifyEvent, updateEvents, eventAt, eventsLogOf, EVENT_DEFS } from './events.js';
-import { CORRIDOR_HALF_W, CORRIDOR_HALF_L, WALL_H, CROSS_HALF_L, CROSS_HALF_W, CROSS_Z, ROOMS, roomWalkRect, doorWall } from './config.js';
+import { CORRIDOR_HALF_W, CORRIDOR_HALF_L, WALL_H, CROSS_HALF_L, CROSS_HALF_W, CROSS_Z, CROSS_CORRIDORS, crossCorridorRects, crossCorridorAt, ROOMS, roomWalkRect, doorWall } from './config.js';
 import { lineBlocked, routeTo, blockRoomWallCrossing } from './nav.js';
+import { createPushableSystem } from './pushables.js';
+import { createReaction, feedReactionEvent, updateReaction, forceDeescalate } from './npc_reactions.js';
+import { identityForRole } from './npc_profiles.js';
+import { createStoryRuntime, noteSharedEvent, selectEvent, startEvent, resolveChoice } from './story_event_graph.js';
 
 /* ============================================================
  * 《熬过值班》 V2 —— 夜班护士生存动作游戏（Web 3D）
@@ -388,7 +392,7 @@ const WORLD_COLLIDERS = [];
 // 判断点是否落在十字走廊并集内（pad 为角色边距）
 function insideWalkable(x, z, pad = 0) {
   const inMain = Math.abs(x) <= CORRIDOR_HALF_W - pad && Math.abs(z) <= CORRIDOR_HALF_L - pad;
-  const inCross = Math.abs(x) <= CROSS_HALF_L - pad && Math.abs(z - CROSS_Z) <= CROSS_HALF_W - pad;
+  const inCross = crossCorridorRects(pad).some(([x0, x1, z0, z1]) => x >= x0 && x <= x1 && z >= z0 && z <= z1);
   const inRoom = ROOMS.some(r => {
     const [x0, x1, z0, z1] = roomWalkRect(r);
     return x >= x0 + pad && x <= x1 - pad && z >= z0 + pad && z <= z1 - pad;
@@ -400,7 +404,7 @@ function trimAt(x, z, pad = 0) {
   if (insideWalkable(x, z, pad)) return [x, z];
   const rects = [
     [-CORRIDOR_HALF_W + pad, CORRIDOR_HALF_W - pad, -CORRIDOR_HALF_L + pad, CORRIDOR_HALF_L - pad],
-    [-CROSS_HALF_L + pad, CROSS_HALF_L - pad, CROSS_Z - CROSS_HALF_W + pad, CROSS_Z + CROSS_HALF_W - pad],
+    ...crossCorridorRects(pad),
     ...ROOMS.map(r => { const [x0, x1, z0, z1] = roomWalkRect(r); return [x0 + pad, x1 - pad, z0 + pad, z1 - pad]; }),
   ];
   let best = [0, 0], bestD = Infinity;
@@ -811,22 +815,28 @@ function buildEnvironment() {
   const wallMat  = M(0xffffff, { map: TEX.wall, roughness: 0.9 });
   const endMat   = M(0xe0e4dc, { roughness: 0.9 });
 
-  // ---- 地板：主走廊 + 横走廊 ----
+  // ---- 地板：主脊柱 + 门诊/住院/康复三条横廊 ----
   const fm = new THREE.Mesh(new THREE.PlaneGeometry(CORRIDOR_HALF_W * 2, CORRIDOR_HALF_L * 2), floorMat);
   fm.rotation.x = -Math.PI / 2; fm.receiveShadow = true; world.add(fm);
-  const fc = new THREE.Mesh(new THREE.PlaneGeometry(CROSS_HALF_L * 2, CROSS_HALF_W * 2), floorMat);
-  fc.rotation.x = -Math.PI / 2; fc.position.set(0, 0.002, CROSS_Z); fc.receiveShadow = true; world.add(fc);
+  for (const corridor of CROSS_CORRIDORS) {
+    const fc = new THREE.Mesh(new THREE.PlaneGeometry(corridor.halfLength * 2, corridor.halfWidth * 2), floorMat);
+    fc.rotation.x = -Math.PI / 2; fc.position.set(0, 0.002, corridor.z); fc.receiveShadow = true; world.add(fc);
+  }
   // 中线导向带
   const sm = new THREE.Mesh(new THREE.PlaneGeometry(1.6, CORRIDOR_HALF_L * 2), M(0xb9c4be, { roughness: 0.5 }));
   sm.rotation.x = -Math.PI / 2; sm.position.y = 0.014; sm.receiveShadow = true; world.add(sm);
-  const sc = new THREE.Mesh(new THREE.PlaneGeometry(CROSS_HALF_L * 2, 1.4), M(0xb9c4be, { roughness: 0.5 }));
-  sc.rotation.x = -Math.PI / 2; sc.position.set(0, 0.016, CROSS_Z); sc.receiveShadow = true; world.add(sc);
+  for (const corridor of CROSS_CORRIDORS) {
+    const sc = new THREE.Mesh(new THREE.PlaneGeometry(corridor.halfLength * 2, 1.4), M(0xb9c4be, { roughness: 0.5 }));
+    sc.rotation.x = -Math.PI / 2; sc.position.set(0, 0.016, corridor.z); sc.receiveShadow = true; world.add(sc);
+  }
 
   // ---- 天花板 ----
   const cm = new THREE.Mesh(new THREE.PlaneGeometry(CORRIDOR_HALF_W * 2, CORRIDOR_HALF_L * 2), ceilMat);
   cm.rotation.x = Math.PI / 2; cm.position.y = WALL_H; cm.receiveShadow = true; world.add(cm);
-  const cc = new THREE.Mesh(new THREE.PlaneGeometry(CROSS_HALF_L * 2, CROSS_HALF_W * 2), ceilMat);
-  cc.rotation.x = Math.PI / 2; cc.position.set(0, WALL_H, CROSS_Z); cc.receiveShadow = true; world.add(cc);
+  for (const corridor of CROSS_CORRIDORS) {
+    const cc = new THREE.Mesh(new THREE.PlaneGeometry(corridor.halfLength * 2, corridor.halfWidth * 2), ceilMat);
+    cc.rotation.x = Math.PI / 2; cc.position.set(0, WALL_H, corridor.z); cc.receiveShadow = true; world.add(cc);
+  }
 
   // ---- 墙体（十字交叉处开口） ----
   function mainWall(side, z0, z1) {
@@ -847,9 +857,9 @@ function buildEnvironment() {
       box(0.33, 0.09, len, 0xf2f2ee, ix, 1.15, cz);
     }
   }
-  function crossWall(side, x0, x1) {
-    const z = CROSS_Z + side * CROSS_HALF_W;
-    const openings = ROOMS.filter(r => r.corridor === 'cross' && r.side === side && r.door > x0 && r.door < x1)
+  function crossWall(corridor, side, x0, x1) {
+    const z = corridor.z + side * corridor.halfWidth;
+    const openings = ROOMS.filter(r => r.corridor === 'cross' && Math.abs((r.corridorZ ?? CROSS_Z) - corridor.z) < 0.01 && r.side === side && r.door > x0 && r.door < x1)
       .map(r => [r.door - 0.9, r.door + 0.9]).sort((a, b) => a[0] - b[0]);
     const spans = [];
     let cursor = x0;
@@ -865,16 +875,22 @@ function buildEnvironment() {
       box(len, 0.09, 0.33, 0xf2f2ee, cx, 1.15, iz);
     }
   }
-  const zLo = CROSS_Z - CROSS_HALF_W, zHi = CROSS_Z + CROSS_HALF_W;
-  for (const side of [-1, 1]) { mainWall(side, -CORRIDOR_HALF_L, zLo); mainWall(side, zHi, CORRIDOR_HALF_L); }
+  const mainOpenings = CROSS_CORRIDORS.map(c => [c.z - c.halfWidth, c.z + c.halfWidth]);
+  for (const side of [-1, 1]) {
+    let cursor = -CORRIDOR_HALF_L;
+    for (const [a, b] of mainOpenings) { mainWall(side, cursor, a); cursor = b; }
+    mainWall(side, cursor, CORRIDOR_HALF_L);
+  }
   for (const z of [-CORRIDOR_HALF_L, CORRIDOR_HALF_L]) {
     const e = new THREE.Mesh(new THREE.BoxGeometry(CORRIDOR_HALF_W * 2, WALL_H, 0.3), endMat);
     e.position.set(0, WALL_H / 2, z); e.receiveShadow = true; world.add(e);
   }
-  for (const side of [-1, 1]) { crossWall(side, -CROSS_HALF_L, -CORRIDOR_HALF_W); crossWall(side, CORRIDOR_HALF_W, CROSS_HALF_L); }
-  for (const x of [-CROSS_HALF_L, CROSS_HALF_L]) {
-    const e = new THREE.Mesh(new THREE.BoxGeometry(0.3, WALL_H, CROSS_HALF_W * 2), endMat);
-    e.position.set(x, WALL_H / 2, CROSS_Z); e.receiveShadow = true; world.add(e);
+  for (const corridor of CROSS_CORRIDORS) {
+    for (const side of [-1, 1]) { crossWall(corridor, side, -corridor.halfLength, -CORRIDOR_HALF_W); crossWall(corridor, side, CORRIDOR_HALF_W, corridor.halfLength); }
+    for (const x of [-corridor.halfLength, corridor.halfLength]) {
+      const e = new THREE.Mesh(new THREE.BoxGeometry(0.3, WALL_H, corridor.halfWidth * 2), endMat);
+      e.position.set(x, WALL_H / 2, corridor.z); e.receiveShadow = true; world.add(e);
+    }
   }
 
   // ---- 可进入的病房样板 ----
@@ -887,6 +903,7 @@ function buildEnvironment() {
     ceiling.rotation.x = Math.PI / 2; ceiling.position.set(cx, WALL_H, cz); world.add(ceiling);
     const plateMat = new THREE.MeshBasicMaterial({ map: makeTextTexture(r.label, { bg: '#edf4ef', border: '#3a7fb0', color: '#2e5a78', font: 'bold 42px "Microsoft YaHei"' }) });
     const plate = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.38), plateMat);
+    const cross = r.corridor === 'cross' ? crossCorridorAt(r.corridorZ ?? CROSS_Z) : null;
     if (r.corridor === 'main') {
       const outerX = r.side * (r.side > 0 ? r.x1 : Math.abs(r.x0));
       box(0.3, WALL_H, d, wallMat, outerX, WALL_H / 2, cz);
@@ -897,13 +914,13 @@ function buildEnvironment() {
       plate.position.set(r.side * (CORRIDOR_HALF_W - 0.14), 2.45, r.door - 1.45);
       plate.rotation.y = r.side > 0 ? -Math.PI / 2 : Math.PI / 2;
     } else {
-      const outerZ = CROSS_Z + r.side * (r.side > 0 ? r.z1 - CROSS_Z : CROSS_Z - r.z0);
+      const outerZ = cross.z + r.side * (r.side > 0 ? r.z1 - cross.z : cross.z - r.z0);
       box(w, WALL_H, 0.3, wallMat, cx, WALL_H / 2, outerZ);
       for (const edgeX of [r.x0, r.x1]) box(0.3, WALL_H, d, wallMat, edgeX, WALL_H / 2, cz);
-      const frameZ = CROSS_Z + r.side * (CROSS_HALF_W + 0.03);
+      const frameZ = cross.z + r.side * (cross.halfWidth + 0.03);
       for (const dx of [-0.94, 0.94]) box(0.12, 2.2, 0.12, M(0xe7e9e2), r.door + dx, 1.1, frameZ);
       box(2.0, 0.12, 0.12, 0x9aa5a0, r.door, 2.22, frameZ);
-      plate.position.set(r.door + 1.45, 2.45, CROSS_Z + r.side * (CROSS_HALF_W - 0.14));
+      plate.position.set(r.door + 1.45, 2.45, cross.z + r.side * (cross.halfWidth - 0.14));
       plate.rotation.y = r.side > 0 ? Math.PI : 0;
     }
     world.add(plate);
@@ -1030,14 +1047,16 @@ function buildEnvironment() {
   treatmentCart(17, CROSS_Z - 3.0);
 
   // ---- 天花板荧光灯 + 通风口 ----
-  for (let z = -42; z <= 42; z += 5.6) {
+  for (let z = -CORRIDOR_HALF_L + 5; z < CORRIDOR_HALF_L; z += 5.6) {
     const fix = box(0.5, 0.07, 2.2, 0xffffff, 0, WALL_H - 0.045, z, world, { emissive: 0xfffbee, emissiveIntensity: 0.75 });
     lightFixtures.push(fix);
   }
-  for (let x = -26; x <= 26; x += 5.6) {
-    if (Math.abs(x) < CORRIDOR_HALF_W + 0.6) continue;
-    const fix = box(2.2, 0.07, 0.5, 0xffffff, x, WALL_H - 0.045, CROSS_Z, world, { emissive: 0xfffbee, emissiveIntensity: 0.75 });
-    lightFixtures.push(fix);
+  for (const corridor of CROSS_CORRIDORS) {
+    for (let x = -corridor.halfLength + 4; x < corridor.halfLength; x += 5.6) {
+      if (Math.abs(x) < CORRIDOR_HALF_W + 0.6) continue;
+      const fix = box(2.2, 0.07, 0.5, 0xffffff, x, WALL_H - 0.045, corridor.z, world, { emissive: 0xfffbee, emissiveIntensity: 0.75 });
+      lightFixtures.push(fix);
+    }
   }
   for (const z of [-30, -18, 4, 20, 34]) {
     const vent = box(0.55, 0.06, 0.55, 0xb8beb8, 0, WALL_H - 0.03, z);
@@ -1055,6 +1074,8 @@ function buildEnvironment() {
   hangSign(makeTextTexture('← 内科病区    外科病区 →', { bg: '#f4f6f2', border: '#2e7d54', color: '#2e7d54' }), -26);
   hangSign(makeTextTexture('护士站 NURSE STATION ↓', { bg: '#f4f6f2', border: '#3a7fb0', color: '#3a7fb0' }), 5);
   hangSign(makeTextTexture('← 治疗室    抢救室 →', { bg: '#f4f6f2', border: '#c2563e', color: '#c2563e' }), CROSS_Z + 0.1);
+  hangSign(makeTextTexture('门诊大厅  ·  急诊  ·  影像检查', { bg: '#f4f6f2', border: '#3a7fb0', color: '#2e5a78' }), CROSS_CORRIDORS[0].z);
+  hangSign(makeTextTexture('康复治疗  ·  职工食堂  ·  后勤区', { bg: '#f4f6f2', border: '#2e7d54', color: '#2e7d54' }), CROSS_CORRIDORS[2].z);
 
   // ---- 禁止吸烟标识 ----
   const noSmoke = new THREE.Mesh(new THREE.PlaneGeometry(0.55, 0.55), new THREE.MeshBasicMaterial({
@@ -1124,9 +1145,9 @@ function buildEnvironment() {
       lightFixtures.push(l);
     }
   }
-  for (const x of [-18, 18]) {
+  for (const corridor of CROSS_CORRIDORS) for (const x of [-18, 18]) {
     for (const side of [-1, 1]) {
-      const l = box(0.15, 0.15, 0.26, 0x5a1512, x, 2.6, CROSS_Z + side * (CROSS_HALF_W - 0.16), world, { emissive: 0x330000, emissiveIntensity: 0.4 });
+      const l = box(0.15, 0.15, 0.26, 0x5a1512, x, 2.6, corridor.z + side * (corridor.halfWidth - 0.16), world, { emissive: 0x330000, emissiveIntensity: 0.4 });
       lightFixtures.push(l);
     }
   }
@@ -2500,6 +2521,12 @@ const keys = {};
 let camYaw = Math.PI, camPitch = 0.08;
 window.addEventListener('keydown', e => {
   keys[e.code] = true;
+  if (game.state === 'choice') {
+    if (e.code === 'Digit1' || e.code === 'Numpad1') chooseStoryOption(0);
+    if (e.code === 'Digit2' || e.code === 'Numpad2') chooseStoryOption(1);
+    if (e.code === 'Digit3' || e.code === 'Numpad3') chooseStoryOption(2);
+    return;
+  }
   if (e.code === 'KeyP' && game.state === 'playing') togglePause();
   if (e.code === 'KeyF' && !e.repeat && game.state === 'playing') interactNearby();
   if (e.code === 'KeyT' && !e.repeat && game.state === 'playing') startSandboxIncident();
@@ -3069,8 +3096,19 @@ function updatePlayer(dt) {
 /* ---------------- 病区日常 NPC ---------------- */
 const ambientNpcs = [];
 
+// 关键人物的真实身份（data.js 里 role 只决定外观）：住院病人按患者反应，实习生按医护
+const NPC_IDENTITY = { elderLi: 'patient', auntWang: 'patient', internZhou: 'staff' };
+
+// 保卫科：南翼康复区巡逻。身份固定为 security，挑衅后先警告再追击。
+const SECURITY_DEF = {
+  id: 'guardLiu', name: '保卫科·刘队', role: 'nurse', identityKey: 'security', key: false, room: null,
+  personality: { patience: 0.35, temper: 0.2 },
+  route: [[-8, 40], [0, 41], [8, 40]],
+  lines: { idle: ['康复区这边我看着，别闹事。', '走廊别堵着，让一让。'], hit: ['住手！', '闹事我可不客气。'] },
+};
+
 function spawnAmbientNPCs() {
-  for (const def of [...AMBIENT_DEFS, ...CROWD_DEFS]) {
+  for (const def of [...AMBIENT_DEFS, ...CROWD_DEFS, SECURITY_DEF]) {
     const room = def.room && ROOMS.find(r => r.id === def.room);
     const first = def.route[0];
     const pos = room
@@ -3089,6 +3127,9 @@ function spawnAmbientNPCs() {
       ...def, rig, label, pos, brain: createBrain(def),
       routeIndex: 0, yaw: 0, walkPhase: rand(0, TAU),
       talks: 0, hitCount: 0, hp: 80, fearT: 0, waitT: rand(0.5, 1.8), downT: 0,
+      identityKey: def.identityKey || NPC_IDENTITY[def.id] || identityForRole(def.role),
+      reaction: createReaction(def.id || def.name, def.identityKey || NPC_IDENTITY[def.id] || identityForRole(def.role), def.personality || {}),
+      provokeAttack: false, provokeWitness: false,
     });
   }
 }
@@ -3132,10 +3173,11 @@ function hitAmbientNPC(npc, dir, dmg, knock) {
   npc.pos.addScaledVector(dir, Math.min(0.65, knock * 0.08));
   AudioSys.hurt(soundPanAt(npc.pos));
   remember(npc.brain, 'hit', game.time, '被玩家攻击');
+  npc.provokeAttack = true;
   // 目击传播：附近其他 NPC 记住此事并进入恐惧
   for (const other of ambientNpcs) {
     if (other === npc || other.downT > 0) continue;
-    if (other.pos.distanceTo(npc.pos) < 7) remember(other.brain, 'witness', game.time, npc.name + '被打');
+    if (other.pos.distanceTo(npc.pos) < 7) { remember(other.brain, 'witness', game.time, npc.name + '被打'); other.provokeWitness = true; }
   }
   showBark(npc, lineFor(npc, npc.brain, 'hit', npc.hitCount));
   game.crosses++;
@@ -3159,10 +3201,46 @@ function updateAmbientNPCs(dt) {
       continue;
     }
     tickBrain(npc.brain, dt);
+    // 挑衅反应：推撞、被攻击、目击同伴被打、连续贴近。状态由 npc_reactions 决定
+    const pdist = npc.pos.distanceTo(player.pos);
+    const rx = updateReaction(npc.reaction, {
+      distance: pdist,
+      attacked: npc.provokeAttack,
+      blockedNear: player.moving && pdist < 1.5,
+      witnessed: npc.provokeWitness,
+      playerLeft: pdist > 12,
+    }, dt);
+    npc.provokeAttack = false;
+    npc.provokeWitness = false;
+    for (const rev of rx.events) handleNpcReactionEvent(npc, rev);
+    if (rx.feedback.bark) showBark(npc, rx.feedback.bark);
+    const rxBehavior = rx.feedback.behavior;
+
     const decision = decide(npc.brain, npc, game.time);
     const away = npc.pos.clone().sub(player.pos); away.y = 0;
     const dist = away.length();
-    if (decision.behavior === 'flee') {
+    if (rxBehavior === 'chase') {
+      npc.waitT = 0;
+      if (dist > 0.95) {
+        const toward = away.clone().multiplyScalar(-1).normalize();
+        npc.yaw = Math.atan2(toward.x, toward.z);
+        npc.pos.addScaledVector(toward, dt * rx.feedback.speed);
+        npc.walkPhase += dt * 4.2; animWalk(rig, npc.walkPhase, 1.05);
+      } else {
+        npc.yaw = Math.atan2(-away.x, -away.z);
+        animIdle(rig, performance.now() / 1000);
+      }
+    } else if (rxBehavior === 'flee' || rxBehavior === 'recover') {
+      if (dist > 0.01) {
+        away.normalize(); npc.yaw = Math.atan2(away.x, away.z);
+        npc.pos.addScaledVector(away, dt * rx.feedback.speed);
+        npc.walkPhase += dt * 4.4; animWalk(rig, npc.walkPhase, 0.95);
+      }
+    } else if (rxBehavior === 'confront' || rxBehavior === 'callHelp') {
+      npc.waitT = Math.max(npc.waitT, 0.4);
+      npc.yaw = Math.atan2(-away.x, -away.z);
+      animIdle(rig, performance.now() / 1000);
+    } else if (decision.behavior === 'flee') {
       npc.fearT = Math.max(0, npc.fearT - dt);
       if (dist > 0.01) {
         away.normalize(); npc.yaw = Math.atan2(away.x, away.z);
@@ -3214,6 +3292,7 @@ function updateAmbientLabels() {
   const npc = nearestAmbientNPC();
   const ev = eventAt(eventMgr, player.pos, 4.5);
   const item = game.state === 'playing' && nearestPickupable(player.pos.x, player.pos.z, 1.8);
+  const nearProp = game.state === 'playing' ? nearestPushableTo(player.pos.x, player.pos.z) : null;
   const talkKey = isTouch ? '💬' : 'F';
   const pickupKey = isTouch ? '✋' : 'G';
   if (item) {
@@ -3224,6 +3303,9 @@ function updateAmbientLabels() {
     ui.contextHint.classList.add('show');
   } else if (npc && game.state === 'playing') {
     ui.contextHint.innerHTML = `<b>${talkKey}</b> 与 ${npc.name} 说话`;
+    ui.contextHint.classList.add('show');
+  } else if (nearProp) {
+    ui.contextHint.textContent = nearProp;
     ui.contextHint.classList.add('show');
   } else {
     const room = ROOMS.find(r => {
@@ -3237,6 +3319,311 @@ function updateAmbientLabels() {
     } else ui.contextHint.classList.remove('show');
   }
 }
+
+/* ---------------- 短事件剧情（条件触发 + 选择后果） ---------------- */
+const storyRt = createStoryRuntime();
+let storyTimer = 16;
+let storyChoiceOpen = false;
+let choiceDef = null;
+let pendingFollowUp = null;
+const choiceUI = { root: null, title: null, body: null, list: null };
+
+// 玩家所在区域：优先用房间 zoneId，走廊按南北段兜底
+function regionAt(x, z) {
+  for (const r of ROOMS) {
+    const [x0, x1, z0, z1] = roomWalkRect(r);
+    if (x >= x0 && x <= x1 && z >= z0 && z <= z1) return r.zoneId || r.id;
+  }
+  if (z < -44) return 'outpatient';
+  if (z < -30) return 'emergency';
+  if (z > 36) return 'rehabilitation';
+  if (z > 26) return 'cafeteria';
+  if (z > 14) return 'inpatient';
+  return 'nursing_station';
+}
+
+function storyActors() {
+  const out = [];
+  for (const npc of ambientNpcs) {
+    if (npc.downT > 0) continue;
+    if (npc.pos.distanceTo(player.pos) > 10) continue;
+    out.push({ id: npc.id || npc.name, identity: npc.identityKey, role: npc.role });
+  }
+  return out;
+}
+
+// 可推设备在界面上的标记：名字、坐标点颜色与进入区域时的提示语
+const PUSHABLE_MARK = {
+  cart: { label: '护理小推车', color: '#ffd75e', hint: '附近有护理小推车 · 顶着它走就能推开' },
+  therapy_unit: { label: '理疗仪', color: '#64d0e8', hint: '附近有理疗仪 · 顶着它走就能推开' },
+};
+let lastPropRegion = '';
+let lastBumpFxT = 0;
+
+function pushableMarkColor(kind) { return (PUSHABLE_MARK[kind] || {}).color || '#ffd75e'; }
+
+// 玩家在哪个横走廊里，就提示那条走廊上的可推设备；没设备就不提示
+function propRegionHint(x, z) {
+  const corridor = CROSS_CORRIDORS.find(c => Math.abs(z - c.z) <= c.halfWidth + 8);
+  if (!corridor) return '';
+  const found = pushables.props.filter(p => !p.removed && Math.abs(p.pos.z - corridor.z) <= corridor.halfWidth + 8);
+  if (!found.length) return '';
+  const names = [...new Set(found.map(p => PUSHABLE_MARK[p.kind]?.label || p.label))];
+  return `${corridor.label} · 有可推设备：${names.join('、')}`;
+}
+
+// 玩家靠着哪台设备，就在区域提示里说明那台设备
+function nearestPushableTo(x, z) {
+  let best = null, bd = 4;
+  for (const p of pushables.props) {
+    if (p.removed) continue;
+    const d = Math.hypot(p.pos.x - x, p.pos.z - z);
+    if (d < bd) { bd = d; best = p; }
+  }
+  if (!best) return '';
+  const mark = PUSHABLE_MARK[best.kind] || {};
+  return `${mark.hint || (best.label + ' · 顶着走就能推开')}`;
+}
+
+// 进入新区域时提醒：区内的可推设备（走廊切换或首次进入才提示）
+function notePropRegion() {
+  const key = regionAt(player.pos.x, player.pos.z);
+  if (key === lastPropRegion) return;
+  const hint = propRegionHint(player.pos.x, player.pos.z);
+  lastPropRegion = key;
+  if (hint && game.state === 'playing') showBanner('可推设备', hint, 2200);
+}
+
+function buildChoiceUI() {
+  const root = document.createElement('div');
+  root.id = 'storyChoice';
+  root.innerHTML = '<div class="scCard"><div class="scTitle"></div><div class="scBody"></div><div class="scList"></div><div class="scHint">按 1 / 2 / 3 选择，也可以直接点</div></div>';
+  document.body.appendChild(root);
+  choiceUI.root = root;
+  choiceUI.title = root.querySelector('.scTitle');
+  choiceUI.body = root.querySelector('.scBody');
+  choiceUI.list = root.querySelector('.scList');
+}
+
+function openStoryChoice(def, intro) {
+  choiceDef = def;
+  storyChoiceOpen = true;
+  game.state = 'choice';
+  if (!choiceUI.root) buildChoiceUI();
+  choiceUI.title.textContent = def.title;
+  choiceUI.body.textContent = intro;
+  choiceUI.list.innerHTML = '';
+  def.choices.forEach((c, i) => {
+    const btn = document.createElement('button');
+    btn.className = 'scBtn';
+    btn.innerHTML = `<span class="scKey">${i + 1}</span><span class="scLabel"></span>`;
+    btn.querySelector('.scLabel').textContent = c.label;
+    btn.onclick = () => chooseStoryOption(i);
+    choiceUI.list.appendChild(btn);
+  });
+  choiceUI.root.classList.add('show');
+  document.exitPointerLock && document.exitPointerLock();
+  AudioSys.ding(620);
+}
+
+function closeStoryChoice() {
+  storyChoiceOpen = false;
+  if (choiceUI.root) choiceUI.root.classList.remove('show');
+  if (game.state === 'choice') game.state = 'playing';
+}
+
+// 剧情后果落到世界：缓和时让附近 NPC 一起冷静，敌对时点着最近的一个
+function handleStoryEvent(ev) {
+  if (ev.type === 'npc.deescalated') {
+    for (const npc of ambientNpcs) {
+      if (npc.downT > 0) continue;
+      if (npc.pos.distanceTo(player.pos) < 9) forceDeescalate(npc.reaction, 'story');
+    }
+  } else if (ev.type === 'npc.becameHostile') {
+    let best = null, bd = 12;
+    for (const npc of ambientNpcs) {
+      if (npc.downT > 0) continue;
+      const d = npc.pos.distanceTo(player.pos);
+      if (d < bd) { bd = d; best = npc; }
+    }
+    if (best) best.reaction.threat = Math.max(best.reaction.threat, best.reaction.params.hostileThreshold + 0.4);
+  } else if (ev.type === 'npc.calledHelp') {
+    AudioSys.ding(760);
+  }
+}
+
+function chooseStoryOption(index) {
+  if (!storyChoiceOpen || !choiceDef) return;
+  const choice = choiceDef.choices[index];
+  if (!choice) return;
+  const res = resolveChoice(storyRt, choice.id, { now: game.time });
+  if (!res.ok) return;
+  const def = choiceDef;
+  closeStoryChoice();
+  canvas.requestPointerLock && canvas.requestPointerLock();
+  showBanner(def.title, res.text, 3400);
+  for (const ev of res.events) handleStoryEvent(ev);
+  if (res.followUp) {
+    // 后续事件不立即开始，等玩家回到可操作状态再尝试，避免卡住事件图
+    pendingFollowUp = res.followUp;
+    storyTimer = 2.4;
+  }
+}
+
+function handleNpcReactionEvent(npc, ev) {
+  noteSharedEvent(storyRt, ev, game.time);
+  if (ev.type === 'npc.warned') {
+    AudioSys.ding(520);
+  } else if (ev.type === 'npc.becameHostile') {
+    AudioSys.thud(soundPanAt(npc.pos));
+    showBanner('有人被惹火了', npc.name + ' 开始敌对', 1800);
+  } else if (ev.type === 'npc.calledHelp') {
+    AudioSys.ding(760);
+    if (!storyRt.active && game.state === 'playing') storyTimer = Math.min(storyTimer, 3);
+  }
+}
+
+function updateStoryFlow(dt) {
+  if (storyChoiceOpen || storyRt.active) return;
+  if (game.state !== 'playing') return;
+  if (pendingFollowUp) {
+    const id = pendingFollowUp;
+    pendingFollowUp = null;
+    const next = startEvent(storyRt, id, { region: regionAt(player.pos.x, player.pos.z), actors: storyActors(), now: game.time });
+    if (next) { openStoryChoice(next.def, next.intro); return; }
+  }
+  if (enemies.some(e => !e.dead)) return;
+  storyTimer -= dt;
+  if (storyTimer > 0) return;
+  storyTimer = 20 + rand(0, 14);
+  const region = regionAt(player.pos.x, player.pos.z);
+  const actors = storyActors();
+  const def = selectEvent(storyRt, { region, actors, now: game.time });
+  if (!def) return;
+  const started = startEvent(storyRt, def.id, { region, actors, now: game.time });
+  if (started) openStoryChoice(def, started.intro);
+}
+
+/* ---------------- 可推行设备（护理小推车 / 理疗仪） ---------------- */
+const pushables = createPushableSystem({
+  boundsAt: (x, z, pad) => insideWalkable(x, z, pad),
+  colliders: WORLD_COLLIDERS,
+  onEvent: handlePushableEvent,
+});
+const pushableMeshes = new Map();
+
+function buildCartMesh() {
+  const g = new THREE.Group();
+  box(0.88, 0.06, 0.58, 0xd8e2e6, 0, 0.86, 0, g);      // 台面
+  box(0.86, 0.04, 0.56, 0xc7d3d8, 0, 0.52, 0, g);      // 中层
+  box(0.78, 0.26, 0.48, 0xeef3f5, 0, 0.7, 0, g);       // 抽屉
+  box(0.3, 0.08, 0.18, 0x6aa8d8, 0.2, 0.93, 0.1, g);   // 药盘
+  for (const sx of [-0.4, 0.4]) for (const sz of [-0.24, 0.24]) box(0.05, 0.42, 0.05, 0x8fa3ac, sx, 0.66, sz, g);
+  box(0.06, 0.44, 0.06, 0x8fa3ac, 0.42, 1.0, 0.24, g);
+  box(0.06, 0.44, 0.06, 0x8fa3ac, 0.42, 1.0, -0.24, g);
+  box(0.05, 0.05, 0.5, 0x8fa3ac, 0.42, 1.2, 0, g);
+  for (const sx of [-0.32, 0.32]) for (const sz of [-0.2, 0.2]) {
+    const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 0.05, 10), M(0x2b3238, { roughness: 0.9 }));
+    wheel.rotation.z = Math.PI / 2;
+    wheel.position.set(sx, 0.1, sz);
+    g.add(wheel);
+  }
+  return g;
+}
+
+function buildTherapyMesh() {
+  const g = new THREE.Group();
+  box(0.8, 0.1, 0.72, 0x39424c, 0, 0.08, 0, g);       // 底盘
+  box(0.6, 0.95, 0.44, 0xe2e9ec, 0, 0.62, 0, g);       // 机身
+  box(0.56, 0.3, 0.05, 0x2b333d, 0, 1.08, 0.23, g);    // 面板
+  box(0.3, 0.14, 0.02, 0x64d0e8, 0, 1.1, 0.26, g, { emissive: 0x1a6a7a, emissiveIntensity: 0.6 });
+  box(0.06, 0.06, 0.8, 0x8fa3ac, 0, 1.42, 0.26, g);    // 支臂
+  box(0.26, 0.26, 0.26, 0xcfd8dc, 0, 1.42, 0.62, g);   // 治疗头
+  box(0.06, 0.5, 0.06, 0x8fa3ac, -0.42, 1.05, 0, g);   // 推把
+  box(0.05, 0.05, 0.5, 0x8fa3ac, -0.42, 1.28, 0, g);
+  for (const sx of [-0.32, 0.32]) for (const sz of [-0.26, 0.26]) {
+    const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.05, 10), M(0x2b3238, { roughness: 0.9 }));
+    wheel.rotation.z = Math.PI / 2;
+    wheel.position.set(sx, 0.09, sz);
+    g.add(wheel);
+  }
+  return g;
+}
+
+function initPushables() {
+  const spawns = [
+    ['cart', { x: -26, z: 29.5 }],
+    ['cart', { x: -31, z: 3 }],
+    ['therapy_unit', { x: -36, z: 29.5 }],
+  ];
+  for (const [kind, at] of spawns) {
+    const prop = pushables.spawn(kind, at);
+    const mesh = kind === 'cart' ? buildCartMesh() : buildTherapyMesh();
+    mesh.position.set(prop.pos.x, 0, prop.pos.z);
+    mesh.rotation.y = prop.spawn.yaw;
+    world.add(mesh);
+    pushableMeshes.set(prop.id, mesh);
+  }
+}
+
+function syncPushableMeshes() {
+  for (const prop of pushables.props) {
+    const mesh = pushableMeshes.get(prop.id);
+    if (!mesh) continue;
+    mesh.position.set(prop.pos.x, 0, prop.pos.z);
+    mesh.rotation.y = prop.yaw;
+  }
+}
+
+function updatePushables(dt) {
+  pushables.update(dt, { pos: player.pos, yaw: player.yaw, radius: 0.34 }, ambientNpcs);
+  syncPushableMeshes();
+}
+
+// 玩家不能走进设备；设备被墙挡住时把玩家推回接触点，避免穿模
+function resolvePlayerAgainstProps() {
+  for (const b of pushables.playerBlockers()) {
+    const dx = player.pos.x - b.x, dz = player.pos.z - b.z;
+    const d = Math.hypot(dx, dz), min = b.radius + 0.3;
+    if (d < min && d > 0.001) {
+      player.pos.x = b.x + dx / d * min;
+      player.pos.z = b.z + dz / d * min;
+    }
+  }
+  const [tx, tz] = trimAt(player.pos.x, player.pos.z, 0.6);
+  player.pos.x = tx; player.pos.z = tz;
+}
+
+function handlePushableEvent(ev) {
+  if (ev.type === 'prop.blocked') {
+    if (ev.strength > 0.4) AudioSys.noise(0.08, 0.06, 260, 0.8);
+    return;
+  }
+  if (ev.type !== 'prop.bumpedNpc') return;
+  const npc = ambientNpcs.find(n => (n.id || n.name) === ev.npcId);
+  if (npc) {
+    feedReactionEvent(npc.reaction, ev);
+    npc.pos.x += ev.dir.x * 0.25;
+    npc.pos.z += ev.dir.z * 0.25;
+    const [tx, tz] = trimAt(npc.pos.x, npc.pos.z, 0.55);
+    npc.pos.set(tx, 0, tz);
+    AudioSys.hurt(soundPanAt(npc.pos));
+  }
+  // 撞到人给玩家一个直接反馈：轻震屏幕 + 撞击声 + 浮字；只在力度足够时给，避免连蹭刷屏
+  const strength = ev.strength ?? 0;
+  if (strength >= 0.35 && game.time - lastBumpFxT > 0.4) {
+    lastBumpFxT = game.time;
+    shake(0.25 + strength * 0.55);
+    AudioSys.hit(0.7 + strength * 0.8, 'metal', soundPanAt(npc ? npc.pos : player.pos));
+    const who = npc ? npc.name : '路人';
+    centerPopup(strength > 0.65 ? `撞到 ${who}！` : `碰到 ${who}`, strength > 0.65 ? 'crit' : 'small', 900);
+    ui.vignette.style.opacity = Math.max(parseFloat(ui.vignette.style.opacity || 0), 0.18 + strength * 0.22);
+  }
+  noteSharedEvent(storyRt, ev, game.time);
+  if (!storyRt.active) storyTimer = Math.min(storyTimer, 1.2);
+}
+
+initPushables();
 
 /* ---------------- 敌人 ---------------- */
 const enemies = [];
@@ -3890,10 +4277,10 @@ function drawMinimap() {
   mmCtx.clearRect(0, 0, W, H);
   mmCtx.fillStyle = 'rgba(10,16,12,0.82)';
   mmCtx.fillRect(0, 0, W, H);
-  // 十字走廊地面
+  // 主脊柱与三条科室横廊
   mmCtx.fillStyle = 'rgba(112,150,132,0.55)';
   mmCtx.fillRect(mx(-CORRIDOR_HALF_W), mz(-CORRIDOR_HALF_L), CORRIDOR_HALF_W * 2 * sx, CORRIDOR_HALF_L * 2 * sz);
-  mmCtx.fillRect(mx(-CROSS_HALF_L), mz(CROSS_Z - CROSS_HALF_W), CROSS_HALF_L * 2 * sx, CROSS_HALF_W * 2 * sz);
+  for (const corridor of CROSS_CORRIDORS) mmCtx.fillRect(mx(-corridor.halfLength), mz(corridor.z - corridor.halfWidth), corridor.halfLength * 2 * sx, corridor.halfWidth * 2 * sz);
   mmCtx.fillStyle = 'rgba(187,205,191,0.72)';
   for (const r of ROOMS) mmCtx.fillRect(mx(r.x0), mz(r.z0), (r.x1 - r.x0) * sx, (r.z1 - r.z0) * sz);
   // 地标
@@ -3917,6 +4304,21 @@ function drawMinimap() {
     mmCtx.beginPath(); mmCtx.arc(mx(tp.x), mz(tp.z), Math.max(3, pulse), 0, TAU); mmCtx.stroke();
     mmCtx.fillStyle = '#ffef8e';
     mmCtx.beginPath(); mmCtx.arc(mx(tp.x), mz(tp.z), 2.2, 0, TAU); mmCtx.fill();
+  }
+  // 可推设备：推车（金黄）与理疗仪（青蓝）两种颜色，位置跟着设备走；带白边圈，图例在下方
+  for (const p of pushables.props) {
+    if (p.removed) continue;
+    const px = mx(p.pos.x), pz = mz(p.pos.z);
+    const moving = Math.hypot(p.vel.x, p.vel.z) > 0.15;
+    mmCtx.fillStyle = pushableMarkColor(p.kind);
+    mmCtx.save();
+    mmCtx.translate(px, pz);
+    if (moving) mmCtx.rotate(Math.atan2(p.vel.x, -p.vel.z));
+    mmCtx.fillRect(-2.4, -3, 4.8, 6); // 设备轮廓：竖长方块
+    if (moving) { mmCtx.beginPath(); mmCtx.moveTo(0, -5); mmCtx.lineTo(2.6, -2); mmCtx.lineTo(-2.6, -2); mmCtx.closePath(); mmCtx.fill(); }
+    mmCtx.restore();
+    mmCtx.strokeStyle = 'rgba(255,255,255,0.85)'; mmCtx.lineWidth = 1;
+    mmCtx.beginPath(); mmCtx.arc(px, pz, 4.6, 0, TAU); mmCtx.stroke();
   }
   // 敌人
   for (const e of enemies) {
@@ -4044,6 +4446,12 @@ function resetGame() {
   enemies.length = 0;
   for (const npc of ambientNpcs) { scene.remove(npc.rig.root); npc.label.remove(); }
   ambientNpcs.length = 0;
+  pushables.reset();
+  syncPushableMeshes();
+  Object.assign(storyRt, createStoryRuntime());
+  storyTimer = 16;
+  pendingFollowUp = null;
+  if (storyChoiceOpen) closeStoryChoice();
   for (const p of papers) { p.life = 0; p.mesh.visible = false; }
   for (const it of starPool) { it.life = 0; it.spr.visible = false; }
   for (const h of hearts) { scene.remove(h.spr); h.spr.material.dispose(); }
@@ -4183,6 +4591,10 @@ function loop() {
       updateThrownItems(dt);
       updateWorldItems(dt);
       updateAmbientNPCs(dt);
+      updatePushables(dt);
+      resolvePlayerAgainstProps();
+      notePropRegion();
+      updateStoryFlow(dt);
       updateTasks(dt);
       updateTaskHUD();
       updatePoints(spray, dt);
@@ -4223,6 +4635,10 @@ function loop() {
   } else if (game.state === 'story') {
     // 剧情对话：世界暂停，打字机推进
     storyTick(rawDt);
+  } else if (game.state === 'choice') {
+    // 短事件选择：世界暂停，只推进镜头
+    updateCamera(rawDt);
+    updatePoints(spray, rawDt); updatePoints(puffs, rawDt); updatePoints(downPuffs, rawDt);
   } else if (game.state === 'victory' || game.state === 'defeat') {
     camYaw += rawDt * 0.25;
     updateCamera(rawDt);

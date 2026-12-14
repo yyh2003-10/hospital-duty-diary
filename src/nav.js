@@ -1,13 +1,13 @@
 // 地图导航层：路点图 + A* 寻路。供 NPC / 敌人跨房间、穿门洞、过十字路口使用。
 // 纯数据与算法，不依赖 THREE，便于独立测试。
-import { CORRIDOR_HALF_W, CORRIDOR_HALF_L, CROSS_HALF_L, CROSS_HALF_W, CROSS_Z, ROOMS, roomWalkRect, doorWall } from './config.js';
+import { CORRIDOR_HALF_W, CORRIDOR_HALF_L, CROSS_HALF_L, CROSS_HALF_W, CROSS_Z, CROSS_CORRIDORS, crossCorridorAt, crossCorridorRects, ROOMS, roomWalkRect, doorWall } from './config.js';
 
 const PAD = 0.55;
 const DOOR_HALF = 0.58;
 
 export function isWalkable(x, z, pad = PAD) {
   const inMain = Math.abs(x) <= CORRIDOR_HALF_W - pad && Math.abs(z) <= CORRIDOR_HALF_L - pad;
-  const inCross = Math.abs(x) <= CROSS_HALF_L - pad && Math.abs(z - CROSS_Z) <= CROSS_HALF_W - pad;
+  const inCross = crossCorridorRects(pad).some(([x0, x1, z0, z1]) => x >= x0 && x <= x1 && z >= z0 && z <= z1);
   const inRoom = ROOMS.some(r => {
     const [x0, x1, z0, z1] = roomWalkRect(r);
     return x >= x0 + pad && x <= x1 - pad && z >= z0 + pad && z <= z1 - pad;
@@ -84,14 +84,16 @@ function add(id, x, z) {
 const linkPairs = [];
 function link(a, b) { linkPairs.push([a, b]); }
 
-const mainZ = [-43,-40,-36,-32,-28,-26,-24,-20,-16,-12,-8,-4,0,4,8,12,16,20,24,26,28,32,36,40,43];
+const mainZ = [-71,-66,-60,-54,-48,-43,-40,-36,-32,-28,-26,-24,-20,-16,-12,-8,-4,0,4,8,12,16,20,24,28,32,36,40,43,48,54,60,66,71];
 for (const z of mainZ) add('m' + z, 0, z);
 for (let i = 0; i < mainZ.length - 1; i++) link('m' + mainZ[i], 'm' + mainZ[i + 1]);
 
-const crossX = [-27,-24,-20,-16,-12,-8,-4,0,4,8,12,16,20,24,27];
-for (const x of crossX) if (x !== 0) add('c' + x, x, CROSS_Z);
-const crossIds = crossX.map(x => x === 0 ? 'm' + CROSS_Z : 'c' + x);
-for (let i = 0; i < crossIds.length - 1; i++) link(crossIds[i], crossIds[i + 1]);
+const crossX = [-45,-40,-36,-32,-28,-24,-20,-16,-12,-8,-4,0,4,8,12,16,20,24,28,32,36,40,45];
+for (const corridor of CROSS_CORRIDORS) {
+  for (const x of crossX) add(`${corridor.id}:c${x}`, x, corridor.z);
+  for (let i = 0; i < crossX.length - 1; i++) link(`${corridor.id}:c${crossX[i]}`, `${corridor.id}:c${crossX[i + 1]}`);
+  link(`m${Math.round(corridor.z)}`, `${corridor.id}:c0`);
+}
 
 // 房间路点由 ROOMS 自动生成：门外 → 门内 → 房内
 for (const r of ROOMS) {
@@ -108,8 +110,9 @@ for (const r of ROOMS) {
     add(ido, w.door, w.wall - w.side * 0.8);
     add(idi, w.door, w.wall + w.side * 1.2);
     add(ic, cx, cz);
-    const nearestCross = crossX.filter(x => x !== 0).reduce((a, b) => Math.abs(b - w.door) < Math.abs(a - w.door) ? b : a, crossX[0]);
-    link('c' + nearestCross, ido);
+    const corridor = crossCorridorAt(w.wall - w.side * CROSS_HALF_W);
+    const nearestCross = crossX.reduce((a, b) => Math.abs(b - w.door) < Math.abs(a - w.door) ? b : a, crossX[0]);
+    link(`${corridor.id}:c${nearestCross}`, ido);
   }
   link(ido, idi);
   link(idi, ic);
