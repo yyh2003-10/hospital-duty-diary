@@ -173,6 +173,8 @@
   .startActions { display:flex; justify-content:center; gap:12px; flex-wrap:wrap; }
   .btn.alt { color:#eff5ef; background:rgba(35,57,47,.92); border:1px solid rgba(190,232,216,.5); box-shadow:0 4px 0 #14231c, 0 8px 24px rgba(0,0,0,.28); }
   .tip { margin-top: 16px; font-size: 12px; color: #7fa89a; line-height: 1.7; }
+  .assetCredit { margin-top: 8px; font-size: 10px; color: #718f84; line-height: 1.5; }
+  .assetCredit a { color: #9bc8c8; text-underline-offset: 2px; }
   .rtTitle { font-size: 42px; font-weight: 900; letter-spacing: 8px; color: #ffd75e; }
   .rtTitle.lose { color: #ff6a5e; }
   .rtSub { font-size: 15px; color: #bfe8d8; margin: 8px 0 14px; letter-spacing: 3px; }
@@ -261,3 +263,8 @@
   .scBody { font-size: 13px; margin: 8px 0 12px; }
   .scBtn { font-size: 13px; padding: 9px 11px; }
 }
+
+body.touch #storyChoice .scCard { width: min(620px, 92vw); padding: 16px; }
+body.touch #storyChoice .scBtn { min-height: 52px; padding: 12px 14px; font-size: 14px; }
+body.touch #storyChoice .scKey { flex-basis: 30px; height: 30px; line-height: 26px; }
+body.touch #storyChoice .scHint { text-align: center; font-size: 11px; }

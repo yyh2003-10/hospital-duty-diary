@@ -121,55 +121,55 @@ const PLACES = {
 // 任务链。type: interact(护理操作) / combat(突发事件) / story(过场)
 const TASKS = [
   {
-    type: 'interact', title: '接班签到', icon: '📋', score: 120, duration: 1.4,
+    id: 'sign_in', next: ['vitals'], type: 'interact', title: '接班签到', icon: '📋', score: 120, duration: 1.4,
     target: PLACES.station, act: '在护士站交接班、查看排班表',
     pre: [ L('li','先到护士站签个到，把今天的排班和重点病人看一遍。'), L('lin','明白！'), ],
     post: [ L('lin','交接完毕，今天要照顾 401 的李大爷和 403 的王阿姨。'), ],
   },
   {
-    type: 'interact', title: '晨间护理 · 测生命体征', icon: '🩺', score: 200, duration: 2.4,
+    id: 'vitals', next: ['family_argument', 'pharmacy'], type: 'interact', title: '晨间护理 · 测生命体征', icon: '🩺', score: 200, duration: 2.4,
     target: PLACES.ward401, act: '为 401 床李大爷测血压、体温、脉搏、血氧',
     pre: [ L('li','第一位：去 401 给李大爷测生命体征，记得记录。'), L('lin','血压偏高要重点标记，记住了。'), ],
     post: [ L('elder','小护士，我这血压是不是又高了？'), L('lin','李大爷别担心，我如实记录，等陈医生来看。'), ],
   },
   {
-    type: 'combat', title: '突发事件 · 家属情绪激动', icon: '😠', boss: false,
+    id: 'family_argument', next: ['pharmacy'], type: 'combat', title: '突发事件 · 家属情绪激动', icon: '😠', boss: false,
     spawn: ['family','family','drunk'],
     pre: [ L('family','凭什么我爸的床位被调了！你们说清楚！'), L('pa','请病区保持安静，请病区保持安静……'), L('lin','李老师，我过去安抚一下……（稳住，别慌）'), ],
     post: [ L('li','处理得不错。安抚家属靠的是耐心，不是嗓门。'), L('lin','（呼——）我知道啦。'), ],
   },
   {
-    type: 'interact', title: '配药 · 三查七对', icon: '💊', score: 220, duration: 2.6,
+    id: 'pharmacy', next: ['family_argument'], type: 'interact', title: '配药 · 三查七对', icon: '💊', score: 220, duration: 2.6,
     target: PLACES.pharmacy, act: '到治疗配药室核对医嘱、配制输液药液',
     pre: [ L('li','去配药室，按医嘱配李大爷的输液。三查七对，一步都不能省。'), L('lin','三查七对……床号、姓名、药名、剂量、时间、用法——核对无误！'), ],
     post: [ L('sms','配好了就赶紧送过去，别让病人等。'), ],
   },
   {
-    type: 'interact', title: '伤口换药 · 403 床', icon: '🩹', score: 200, duration: 2.4,
+    id: 'wound_care', next: ['drunk_intrusion'], type: 'interact', title: '伤口换药 · 403 床', icon: '🩹', score: 200, duration: 2.4,
     target: PLACES.ward403, act: '为 403 床王阿姨更换术后伤口敷料',
     pre: [ L('aunt','小姑娘，我这伤口今天换药吗？'), L('lin','王阿姨，我这就给您换。请先躺好，有一点凉，忍一下哦。'), ],
     post: [ L('aunt','哎哟，手挺轻的嘛，谢谢你啊。'), L('lin','应该的，阿姨您好好休息。'), ],
   },
   {
-    type: 'combat', title: '突发事件 · 醉酒闯入', icon: '🍺', boss: false,
+    id: 'drunk_intrusion', next: ['doctor_orders'], type: 'combat', title: '突发事件 · 醉酒闯入', icon: '🍺', boss: false,
     spawn: ['drunk','drunk','family'],
     pre: [ L('drunk','我……我找我妈……她住这儿……'), L('pa','外来人员请勿随意进入病区！'), L('lin','李老师，我去把他劝到走廊……小心别让他摔倒。'), ],
     post: [ L('nurse','哎呀乖乖，可算劝走了。'), L('lin','张姐，帮我看着点，我去核对医嘱。'), ],
   },
   {
-    type: 'interact', title: '核对医嘱 · 医生办公室', icon: '📋', score: 200, duration: 2.2,
+    id: 'doctor_orders', next: ['nursing_record'], type: 'interact', title: '核对医嘱 · 医生办公室', icon: '📋', score: 200, duration: 2.2,
     target: PLACES.office, act: '到医生办公室核对医嘱与检验报告',
     pre: [ L('doc','小满，李大爷的检验报告出来了，拿去核对一下医嘱。'), L('lin','好的陈医生，我核对完就写进护理记录。'), ],
     post: [ L('doc','有问题随时来问我。'), ],
   },
   {
-    type: 'interact', title: '书写护理记录', icon: '✍️', score: 200, duration: 2.6,
+    id: 'nursing_record', next: ['final_incident'], type: 'interact', title: '书写护理记录', icon: '✍️', score: 200, duration: 2.6,
     target: PLACES.station, act: '回护士站填写护理记录单、整理交班内容',
     pre: [ L('li','把刚才测的生命体征、配药、换药都写进记录单。'), L('lin','写清楚、写准确，一笔一划都不能马虎。'), ],
     post: [ L('li','嗯，写得规规矩矩。快到交班了，最后可能有场硬仗。'), ],
   },
   {
-    type: 'combat', title: '突发 · 医闹头目', icon: '🚨', boss: true,
+    id: 'final_incident', next: [], type: 'combat', title: '突发 · 医闹头目', icon: '🚨', boss: true,
     spawn: ['boss','chief','family','family'],
     pre: [ L('family','叫你们领导出来！今天不说清楚 we 不走！'), L('li','小满，别怕，按流程处理，我去叫保卫科。'), L('lin','（深呼吸）……保障病区安全，也是护士的职责。'), ],
     post: [ L('li','保卫科到了，干得漂亮！今天所有任务都完成了。'), L('lin','终于……可以好好交班了。'), ],
@@ -180,7 +180,7 @@ const TASKS = [
 const CROWD_DEFS = [
   { id: 'visitor1', name: '探视家属', role: 'family', key: false, room: null,
     route: [[-2.2, -8], [-2.2, -3], [2.2, -3]], lines: { idle: ['麻烦让一让。', '我在等检查结果。'], hit: ['哎！你走路不看人呀？'] } },
-  { id: 'orderly1', name: '护工老陈', role: 'nurse', key: false, room: null,
+  { id: 'orderly1', name: '护工老陈', role: 'orderly', key: false, room: null,
     route: [[3.2, 8], [3.2, -4], [-3.2, -4]], lines: { idle: ['我推车过去，借过啊。', '今天走廊真干净。'], hit: ['哎哟，小心我的车！'] } },
   { id: 'visitor2', name: '实习学生', role: 'family', key: false, room: null,
     route: [[2.4, -12], [-2.4, -12], [-2.4, -6]], lines: { idle: ['老师在办公室，我过去一下。', '这层楼好大啊。'], hit: ['啊！对不起对不起！'] } },

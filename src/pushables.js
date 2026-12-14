@@ -249,7 +249,7 @@ export function createPushableSystem(options = {}) {
     for (const npc of npcs) {
       const npcPos = npc.pos || npc;
       const npcId = npc.id != null ? npc.id : (npc.name != null ? npc.name : null);
-      if (npcId == null || npcPos == null || npc.downT > 0) continue;
+      if (npcId == null || npcPos == null || npc.dead || npc.downT > 0) continue;
       const r = (npc.radius != null ? npc.radius : 0.4) + def.hitRadius;
       const dx = npcPos.x - prop.pos.x;
       const dz = npcPos.z - prop.pos.z;

@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { clone as cloneSkinnedModel } from 'three/addons/utils/SkeletonUtils.js';
 import { AV, L, STORY, AMBIENT_DEFS, CROWD_DEFS, ENEMY_DEFS, FAMILY_NAMES, PLACES, TASKS, EVENT_TEXT, ITEM_DEFS } from './data.js';
 import { createBrain, remember, tickBrain, decide, lineFor } from './npc.js';
 import { createEventManager, triggerEvent, pacifyEvent, updateEvents, eventAt, eventsLogOf, EVENT_DEFS } from './events.js';
@@ -8,6 +10,8 @@ import { createPushableSystem } from './pushables.js';
 import { createReaction, feedReactionEvent, updateReaction, forceDeescalate } from './npc_reactions.js';
 import { identityForRole } from './npc_profiles.js';
 import { createStoryRuntime, noteSharedEvent, selectEvent, startEvent, resolveChoice } from './story_event_graph.js';
+import { animateEnemyWalk, animateEnemyStagger, animateEnemyBlock } from './enemy_motion.js';
+import { nextTaskOptions as nextTaskIndices } from './task_flow.js';
 
 /* ============================================================
  * 《熬过值班》 V2 —— 夜班护士生存动作游戏（Web 3D）
@@ -21,6 +25,151 @@ const randInt = (a, b) => Math.floor(rand(a, b + 1));
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, t) => a + (b - a) * t;
 const TAU = Math.PI * 2;
+
+const nurseModelLoader = new GLTFLoader();
+const nurseModelPromise = nurseModelLoader.loadAsync('/models/hospital/NurseWhiteTunic.glb');
+const whiteTrouserTextureCache = new WeakMap();
+const nurseModelRigs = new Set();
+
+function setNurseMotion(rig, name) {
+  if (!rig.modelActions) return false;
+  const next = name ? rig.modelActions[name] : null;
+  if (next === rig.modelAction) return !!next;
+  if (!next) {
+    rig.modelMixer.stopAllAction();
+    rig.modelMixer.update(0);
+    rig.modelAction = null;
+    return false;
+  }
+  if (rig.modelAction) rig.modelAction.crossFadeTo(next, 0.16, true);
+  else next.reset().fadeIn(0.16);
+  next.play();
+  rig.modelAction = next;
+  return true;
+}
+
+function makeWhiteTrouserTexture(sourceTexture) {
+  if (!sourceTexture?.image) return sourceTexture;
+  const sourceImage = sourceTexture.image;
+  if (whiteTrouserTextureCache.has(sourceImage)) return whiteTrouserTextureCache.get(sourceImage);
+  const width = sourceImage.width || sourceImage.videoWidth || 1;
+  const height = sourceImage.height || sourceImage.videoHeight || 1;
+  const canvas = document.createElement('canvas');
+  canvas.width = width; canvas.height = height;
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  context.drawImage(sourceImage, 0, 0, width, height);
+  const pixels = context.getImageData(0, 0, width, height);
+  for (let i = 0; i < pixels.data.length; i += 4) {
+    const luminance = pixels.data[i] * 0.299 + pixels.data[i + 1] * 0.587 + pixels.data[i + 2] * 0.114;
+    const white = Math.round(222 + 33 * luminance / 255);
+    pixels.data[i] = white; pixels.data[i + 1] = white; pixels.data[i + 2] = white;
+  }
+  context.putImageData(pixels, 0, 0);
+  const texture = sourceTexture.clone();
+  texture.image = canvas;
+  texture.needsUpdate = true;
+  whiteTrouserTextureCache.set(sourceImage, texture);
+  return texture;
+}
+
+function addNurseCap(headBone) {
+  if (!headBone) return;
+  const cap = new THREE.Group();
+  const white = M(0xfafbf7, { roughness: 0.78 });
+  const crown = new THREE.Mesh(new THREE.SphereGeometry(0.105, 16, 8, 0, TAU, 0, Math.PI * 0.56), white);
+  crown.position.y = 0.105;
+  crown.scale.y = 0.72;
+  cap.add(crown);
+  const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.105, 0.018, 16), white);
+  brim.position.y = 0.087;
+  cap.add(brim);
+  const crossMat = M(0xc23b2e, { roughness: 0.55 });
+  const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.012, 0.008), crossMat);
+  const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.045, 0.008), crossMat);
+  crossH.position.set(0, 0.112, 0.102);
+  crossV.position.copy(crossH.position);
+  cap.add(crossH, crossV);
+  cap.position.set(0, 0.105, 0.005);
+  cap.rotation.x = -0.08;
+  cap.traverse(object => { if (object.isMesh) object.castShadow = true; });
+  headBone.add(cap);
+}
+
+function attachNurseModel(rig) {
+  nurseModelPromise.then(gltf => {
+    if (!rig.root.parent && rig !== player.rig) return;
+    const model = cloneSkinnedModel(gltf.scene);
+    model.scale.setScalar(1.1);
+    model.traverse(object => {
+      if (!object.isMesh) return;
+      object.castShadow = true;
+      object.receiveShadow = true;
+      const sourceMaterials = Array.isArray(object.material) ? object.material : [object.material];
+      const materials = sourceMaterials.map(source => {
+        const material = source.clone();
+        if (material.name === 'Trouser_Navy') {
+          material.color.set(0xffffff);
+          material.map = makeWhiteTrouserTexture(material.map);
+          material.roughness = Math.max(material.roughness || 0, 0.84);
+        } else if (material.name === 'Trim_Navy') {
+          material.color.set(0x85aaa6);
+          material.map = makeWhiteTrouserTexture(material.map);
+          material.roughness = Math.max(material.roughness || 0, 0.78);
+        }
+        rig.mats.push(material);
+        return material;
+      });
+      object.material = Array.isArray(object.material) ? materials : materials[0];
+    });
+
+    const bone = name => model.getObjectByName(name);
+    const joints = {
+      upper: bone('Chest'),
+      armL: bone('UpperArm_L'), armR: bone('UpperArm_R'),
+      elbowL: bone('LowerArm_L'), elbowR: bone('LowerArm_R'),
+      legL: bone('UpperLeg_L'), legR: bone('UpperLeg_R'),
+      kneeL: bone('LowerLeg_L'), kneeR: bone('LowerLeg_R'),
+      itemHandR: bone('Hand_R'),
+    };
+    if (Object.values(joints).some(joint => !joint)) return;
+
+    // Put the skinned model under the existing hip pivot so knockdowns still rotate the whole body.
+    for (const child of rig.pose.children) {
+      if (child !== rig.pose.children[0]) child.visible = false;
+    }
+    const proceduralBody = rig.pose.children[0];
+    for (const child of proceduralBody.children) child.visible = false;
+    const oldExtinguisher = rig.extinguisher;
+    rig.pose.children[0].add(model);
+    Object.assign(rig, joints, { model, modelReady: true });
+    addNurseCap(bone('Head'));
+
+    if (oldExtinguisher && rig.itemHandR) {
+      oldExtinguisher.removeFromParent();
+      oldExtinguisher.position.set(0, -0.045, 0.035);
+      oldExtinguisher.scale.setScalar(0.72);
+      rig.itemHandR.add(oldExtinguisher);
+    }
+    const heldItem = rig === player.rig ? player.equippedItem : null;
+    if (heldItem) {
+      heldItem.mesh.removeFromParent();
+      rig.itemHandR.add(heldItem.mesh);
+      heldItem.mesh.position.set(0, -0.04, 0.075);
+      heldItem.mesh.rotation.set(Math.PI / 2, 0, 0);
+      heldItem.mesh.scale.setScalar(1.7);
+    }
+    const modelMixer = new THREE.AnimationMixer(model);
+    const modelActions = Object.fromEntries(gltf.animations.map(clip => [
+      clip.name,
+      modelMixer.clipAction(clip).setLoop(THREE.LoopRepeat, Infinity),
+    ]));
+    Object.assign(rig, { modelMixer, modelActions, modelAction: null });
+    nurseModelRigs.add(rig);
+    setNurseMotion(rig, 'Idle');
+  }).catch(error => {
+    console.warn('护士模型加载失败，继续使用备用角色外观。', error);
+  });
+}
 
 function angleDiff(a, b) {
   let d = (b - a) % TAU;
@@ -76,6 +225,14 @@ function makeWallTexture() {
   // 竖向接缝
   x.strokeStyle = 'rgba(150,160,150,0.28)'; x.lineWidth = 2;
   x.beginPath(); x.moveTo(128, 0); x.lineTo(128, 256); x.stroke();
+  // 近地面有轻微清洁擦痕，让大块墙面在斜光下不再像纯色板
+  for (let i = 0; i < 38; i++) {
+    x.strokeStyle = i % 2 ? 'rgba(105,120,112,0.045)' : 'rgba(255,255,255,0.08)';
+    x.lineWidth = rand(1, 2.5);
+    x.beginPath();
+    const sx = rand(0, 256), sy = rand(190, 254);
+    x.moveTo(sx, sy); x.lineTo(sx + rand(4, 28), sy + rand(-2, 2)); x.stroke();
+  }
   return mkTex(c);
 }
 function makeCeilTexture() {
@@ -171,8 +328,31 @@ function mkTex(c) {
   t.anisotropy = 4;
   return t;
 }
+function makeReliefTexture(kind) {
+  const c = cv(128, 128), x = c.getContext('2d');
+  x.fillStyle = '#808080'; x.fillRect(0, 0, 128, 128);
+  if (kind === 'tile') {
+    // 浅色砖面与略低的灰缝，做很轻的表面起伏
+    x.fillStyle = '#777777'; x.fillRect(0, 0, 128, 2); x.fillRect(0, 0, 2, 128);
+    x.fillStyle = '#888888';
+    for (let i = 0; i < 420; i++) x.fillRect(rand(3, 125), rand(3, 125), rand(1, 2), rand(1, 2));
+  } else {
+    // 细密的布纹，尺度很浅，只在近看和掠射光下出现
+    for (let y = 0; y < 128; y += 4) {
+      x.fillStyle = y % 8 ? '#858585' : '#7b7b7b'; x.fillRect(0, y, 128, 1);
+    }
+    for (let xx = 0; xx < 128; xx += 4) {
+      x.fillStyle = xx % 8 ? '#858585' : '#7b7b7b'; x.fillRect(xx, 0, 1, 128);
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 4;
+  return t;
+}
 const TEX = {
   floor: makeFloorTexture(), wall: makeWallTexture(), ceil: makeCeilTexture(),
+  floorRelief: makeReliefTexture('tile'), fabricRelief: makeReliefTexture('fabric'),
   soft: makeSoftTex(), star: makeStarSpriteTex(), heart: makeHeartTex(),
   ecg: makeEcgTexture(),
   posters: [
@@ -185,6 +365,7 @@ const TEX = {
 TEX.floor.wrapS = TEX.floor.wrapT = THREE.RepeatWrapping; TEX.floor.repeat.set(3, 20);
 TEX.wall.wrapS = TEX.wall.wrapT = THREE.RepeatWrapping; TEX.wall.repeat.set(14, 1);
 TEX.ceil.wrapS = TEX.ceil.wrapT = THREE.RepeatWrapping; TEX.ceil.repeat.set(4, 22);
+TEX.floorRelief.repeat.copy(TEX.floor.repeat);
 
 function makeTextTexture(text, opt = {}) {
   const { w = 512, h = 128, bg = null, color = '#2e7d54', font = 'bold 64px "Microsoft YaHei", sans-serif', border = null } = opt;
@@ -571,10 +752,11 @@ function pickupNearbyItem() {
   item.refillT = 0;
   item.inFlight = false;
   item.mesh.visible = true;
-  player.rig.elbowR.add(item.mesh);
-  item.mesh.position.set(0, -0.27, 0.16);
+  const itemHand = player.rig.itemHandR || player.rig.elbowR;
+  itemHand.add(item.mesh);
+  item.mesh.position.set(0, player.rig.modelReady ? -0.04 : -0.27, player.rig.modelReady ? 0.075 : 0.16);
   item.mesh.rotation.set(Math.PI / 2, 0, 0);
-  item.mesh.scale.setScalar(item.def.effect.kind === 'stun' || item.def.effect.kind === 'special' ? 1 : item.def.effect.kind === 'throw' ? 1.5 : 2.2);
+  item.mesh.scale.setScalar(player.rig.modelReady ? 1.7 : item.def.effect.kind === 'stun' || item.def.effect.kind === 'special' ? 1 : item.def.effect.kind === 'throw' ? 1.5 : 2.2);
   player.equippedItem = item;
   AudioSys.pickup();
   showBark({ name: '已拾取' }, `${item.def.name} · ${itemControlLabel(item.def)}`);
@@ -810,10 +992,89 @@ function updateGearHUD() {
 }
 
 function buildEnvironment() {
-  const floorMat = M(0xffffff, { map: TEX.floor, roughness: 0.42, metalness: 0.05 });
+  const floorMat = M(0xffffff, { map: TEX.floor, roughness: 0.48, metalness: 0.02, bumpMap: TEX.floorRelief, bumpScale: 0.014 });
   const ceilMat  = M(0xffffff, { map: TEX.ceil });
-  const wallMat  = M(0xffffff, { map: TEX.wall, roughness: 0.9 });
+  const wallMat  = M(0xffffff, { map: TEX.wall, roughness: 0.9, bumpMap: TEX.wall, bumpScale: 0.008 });
   const endMat   = M(0xe0e4dc, { roughness: 0.9 });
+  const wallPanelMat = M(0xd2dfd8, { roughness: 0.82 });
+  const wallRailMat = M(0x54877e, { roughness: 0.62, metalness: 0.08 });
+  const wallRailEdgeMat = M(0xc0cbc7, { roughness: 0.42, metalness: 0.22 });
+
+  // 小型场景组件：只补视觉信息，位置避开导航矩形和门洞碰撞。
+  function addIVStand(parent, x, z, accent = 0x6fa9b4) {
+    const g = new THREE.Group();
+    const metal = M(0x9da9a6, { metalness: 0.68, roughness: 0.34 });
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.19, 0.035, 12), metal);
+    base.position.y = 0.04; g.add(base);
+    for (const a of [0, Math.PI / 2, Math.PI, Math.PI * 1.5]) {
+      const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.012, 6, 10), M(0x4c5960, { roughness: 0.76 }));
+      wheel.position.set(Math.cos(a) * 0.12, 0.035, Math.sin(a) * 0.12);
+      wheel.rotation.x = Math.PI / 2; g.add(wheel);
+    }
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.021, 1.46, 8), metal);
+    pole.position.y = 0.78; g.add(pole);
+    const crossbar = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.022, 0.022), metal);
+    crossbar.position.y = 1.47; g.add(crossbar);
+    for (const sx of [-0.13, 0.13]) {
+      const hook = new THREE.Mesh(new THREE.TorusGeometry(0.025, 0.007, 5, 10, Math.PI), metal);
+      hook.position.set(sx, 1.43, 0); hook.rotation.x = Math.PI / 2; g.add(hook);
+      const bag = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.045, 0.16, 10), M(0xdcecf0, { transparent: true, opacity: 0.8, roughness: 0.18 }));
+      bag.position.set(sx, 1.31, 0); g.add(bag);
+      const fluid = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.038, 0.075, 10), M(accent, { transparent: true, opacity: 0.72, roughness: 0.24 }));
+      fluid.position.set(sx, 1.265, 0); g.add(fluid);
+      const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.48, 6), M(0x6b858b, { roughness: 0.55 }));
+      tube.position.set(sx, 1.02, 0.02); tube.rotation.z = sx * 0.1; g.add(tube);
+    }
+    g.position.set(x, 0, z); g.traverse(o => { if (o.isMesh) o.castShadow = true; }); parent.add(g);
+    return g;
+  }
+
+  function addCurtain(parent, x, z, width = 1.8, rotation = 0) {
+    const g = new THREE.Group();
+    const railMat = M(0x9da9a6, { metalness: 0.5, roughness: 0.42 });
+    const curtainMat = M(0xbedbd6, { transparent: true, opacity: 0.78, roughness: 0.95, side: THREE.DoubleSide });
+    box(width, 0.035, 0.035, railMat, 0, 2.28, 0, g);
+    for (let i = 0; i < 4; i++) {
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(width / 4 - 0.018, 1.34, 0.018), curtainMat);
+      panel.position.set(-width / 2 + width * (i + 0.5) / 4, 1.58, 0);
+      panel.rotation.y = (i % 2 ? 0.045 : -0.045);
+      g.add(panel);
+      const seam = new THREE.Mesh(new THREE.BoxGeometry(0.012, 1.34, 0.024), M(0x9fcbc5, { roughness: 0.86 }));
+      seam.position.set(panel.position.x + width / 8, 1.58, 0.014); g.add(seam);
+    }
+    g.position.set(x, 0, z); g.rotation.y = rotation; parent.add(g);
+    return g;
+  }
+
+  function addBench(parent, x, z, rotation = 0, color = 0x6f8d8b) {
+    const g = new THREE.Group();
+    const wood = M(color, { roughness: 0.82 });
+    const metal = M(0x87938f, { metalness: 0.48, roughness: 0.48 });
+    box(1.65, 0.12, 0.42, wood, 0, 0.55, 0, g);
+    box(1.65, 0.48, 0.09, wood, 0, 0.86, -0.16, g);
+    for (const sx of [-0.62, 0.62]) {
+      box(0.07, 0.5, 0.07, metal, sx, 0.28, 0, g);
+      box(0.08, 0.05, 0.46, metal, sx, 0.06, 0, g);
+    }
+    g.position.set(x, 0, z); g.rotation.y = rotation; g.traverse(o => { if (o.isMesh) o.castShadow = true; }); parent.add(g);
+    return g;
+  }
+
+  function addSupplyShelf(parent, x, z, rotation = 0) {
+    const g = new THREE.Group();
+    const frame = M(0x82938f, { metalness: 0.38, roughness: 0.58 });
+    const back = M(0xd4ded8, { roughness: 0.88 });
+    for (const y of [0.42, 0.92, 1.42]) box(1.25, 0.06, 0.38, frame, 0, y, 0, g);
+    for (const sx of [-0.62, 0.62]) box(0.05, 1.5, 0.38, frame, sx, 0.77, 0, g);
+    box(1.18, 1.5, 0.025, back, 0, 0.77, -0.18, g);
+    for (let row = 0; row < 3; row++) for (let col = 0; col < 3; col++) {
+      const colors = [0xc8a45f, 0x7fa9b6, 0xc87e70, 0x8ea77a];
+      const parcel = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.22, 0.24), M(colors[(row + col) % colors.length], { roughness: 0.78 }));
+      parcel.position.set(-0.42 + col * 0.42, 0.56 + row * 0.5, 0.02); g.add(parcel);
+    }
+    g.position.set(x, 0, z); g.rotation.y = rotation; g.traverse(o => { if (o.isMesh) o.castShadow = true; }); parent.add(g);
+    return g;
+  }
 
   // ---- 地板：主脊柱 + 门诊/住院/康复三条横廊 ----
   const fm = new THREE.Mesh(new THREE.PlaneGeometry(CORRIDOR_HALF_W * 2, CORRIDOR_HALF_L * 2), floorMat);
@@ -851,10 +1112,10 @@ function buildEnvironment() {
       const len = b - a, cz = (a + b) / 2;
       const wl = new THREE.Mesh(new THREE.BoxGeometry(0.3, WALL_H, len), wallMat);
       wl.position.set(x, WALL_H / 2, cz); wl.receiveShadow = true; world.add(wl);
-      const ix = side * (CORRIDOR_HALF_W - 0.02);
-      box(0.34, 0.16, len, 0x2e7d54, ix, 1.15, cz);
-      box(0.36, 0.10, len, 0x9aa5a0, side * (CORRIDOR_HALF_W - 0.04), 0.06, cz);
-      box(0.33, 0.09, len, 0xf2f2ee, ix, 1.15, cz);
+      const ix = side * (CORRIDOR_HALF_W - 0.18);
+      box(0.065, 0.56, len, wallPanelMat, ix, 0.48, cz);
+      box(0.085, 0.045, len, wallRailMat, ix, 0.79, cz);
+      box(0.10, 0.018, len, wallRailEdgeMat, ix, 0.817, cz);
     }
   }
   function crossWall(corridor, side, x0, x1) {
@@ -869,10 +1130,10 @@ function buildEnvironment() {
       const len = b - a, cx = (a + b) / 2;
       const wl = new THREE.Mesh(new THREE.BoxGeometry(len, WALL_H, 0.3), wallMat);
       wl.position.set(cx, WALL_H / 2, z); wl.receiveShadow = true; world.add(wl);
-      const iz = z - side * 0.02;
-      box(len, 0.16, 0.34, 0x2e7d54, cx, 1.15, iz);
-      box(len, 0.10, 0.36, 0x9aa5a0, cx, 0.06, z - side * 0.04);
-      box(len, 0.09, 0.33, 0xf2f2ee, cx, 1.15, iz);
+      const iz = corridor.z + side * (corridor.halfWidth - 0.18);
+      box(len, 0.56, 0.065, wallPanelMat, cx, 0.48, iz);
+      box(len, 0.045, 0.085, wallRailMat, cx, 0.79, iz);
+      box(len, 0.018, 0.10, wallRailEdgeMat, cx, 0.817, iz);
     }
   }
   const mainOpenings = CROSS_CORRIDORS.map(c => [c.z - c.halfWidth, c.z + c.halfWidth]);
@@ -929,18 +1190,160 @@ function buildEnvironment() {
       const bed = new THREE.Group();
       box(1.55, 0.18, 2.6, 0xd9e0e0, 0, 0.55, 0, bed);
       box(1.5, 0.22, 2.25, 0xf7f6f0, 0, 0.72, 0.08, bed);
+      // 床单、枕头和折叠毯分层铺设，轮廓贴着床垫而不悬空
+      box(1.43, 0.035, 2.12, 0xfafbf7, 0, 0.842, 0.08, bed);
+      const pillowMat = M(0xffffff, { roughness: 0.96, bumpMap: TEX.fabricRelief, bumpScale: 0.006 });
+      const pillow = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 10), pillowMat);
+      pillow.scale.set(0.36, 0.065, 0.235);
+      pillow.position.set(0, 0.895, -0.76);
+      pillow.castShadow = true;
+      bed.add(pillow);
+      box(1.34, 0.055, 0.72, 0xd9e9e5, 0, 0.865, 0.63, bed);
+      box(1.28, 0.012, 0.055, 0xc6dbd6, 0, 0.899, 0.36, bed);
+      box(1.28, 0.012, 0.055, 0xc6dbd6, 0, 0.899, 0.89, bed);
+      box(0.19, 0.014, 0.42, 0xe8f1ed, -0.38, 0.899, 0.63, bed);
       box(1.55, 0.1, 0.14, 0xb7c4c2, 0, 0.91, -1.2, bed);
       box(1.55, 0.1, 0.14, 0xb7c4c2, 0, 0.91, 1.2, bed);
       for (const sx of [-0.62, 0.62]) for (const sz of [-1.05, 1.05]) box(0.07, 0.55, 0.07, 0x8c9997, sx, 0.28, sz, bed);
+      // 呼叫器固定在床沿，提示这是可使用的病床而非空房模型
+      box(0.16, 0.07, 0.05, 0x526e78, 0.63, 0.99, -0.48, bed);
+      for (let i = 0; i < 3; i++) {
+        const button = new THREE.Mesh(new THREE.SphereGeometry(0.018, 8, 6), M([0x62a78b, 0xc7a34c, 0xc94a42][i]));
+        button.position.set(0.63, 1.035, -0.53 + i * 0.05);
+        bed.add(button);
+      }
       bed.position.set(r.bedX, 0, r.bedZ); world.add(bed);
       WORLD_COLLIDERS.push({ x: r.bedX, z: r.bedZ, radius: 1.2 });
-      box(0.65, 0.7, 0.55, 0xb9c5c0, r.bedX - r.side * 1.35, 0.35, r.bedZ + 1.7);
+      const bedside = new THREE.Group();
+      box(0.65, 0.7, 0.55, 0xb9c5c0, 0, 0.35, 0, bedside);
+      box(0.69, 0.05, 0.59, 0xdce3df, 0, 0.725, 0, bedside);
+      const bedsideFaceX = r.side * 0.332;
+      box(0.018, 0.55, 0.47, 0xaab8b3, bedsideFaceX, 0.37, 0, bedside);
+      for (const drawerY of [0.22, 0.39, 0.56]) {
+        box(0.024, 0.012, 0.43, 0x82938f, r.side * 0.345, drawerY, 0, bedside);
+        box(0.026, 0.025, 0.12, 0xe2e6df, r.side * 0.354, drawerY + 0.055, 0, bedside);
+      }
+      const lampBase = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.035, 12), M(0x71817d, { roughness: 0.62 }));
+      lampBase.position.set(-0.16, 0.77, -0.1); bedside.add(lampBase);
+      const lampStem = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.16, 8), M(0x9da9a6, { metalness: 0.22, roughness: 0.55 }));
+      lampStem.position.set(-0.16, 0.86, -0.1); bedside.add(lampStem);
+      const lampShade = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.11, 0.08, 10), M(0xe8ebdf, { roughness: 0.72 }));
+      lampShade.position.set(-0.16, 0.98, -0.1); bedside.add(lampShade);
+      bedside.position.set(r.bedX - r.side * 1.35, 0, r.bedZ + 1.7);
+      world.add(bedside);
       WORLD_COLLIDERS.push({ x: r.bedX - r.side * 1.35, z: r.bedZ + 1.7, radius: 0.52 });
     } else {
       const cx2 = (r.x0 + r.x1) / 2;
-      box(r.x1 - r.x0 - 1.2, 0.9, 0.6, 0xc9d2cb, cx2, 0.45, cz + r.side * (d / 2 - 0.9));
-      WORLD_COLLIDERS.push({ x: cx2, z: cz + r.side * (d / 2 - 0.9), radius: 0.9 });
+      const counterW = r.x1 - r.x0 - 1.2;
+      const counterZ = cz + r.side * (d / 2 - 0.9);
+      const counter = new THREE.Group();
+      box(counterW, 0.9, 0.6, 0xc9d2cb, 0, 0.45, 0, counter);
+      box(counterW + 0.12, 0.07, 0.74, 0xe4e9e4, 0, 0.935, 0, counter);
+      box(counterW - 0.26, 0.045, 0.62, 0x86a19b, 0, 0.88, 0, counter);
+      // 柜台朝向房间通道的一面增加抽屉和把手，统一保留原碰撞范围
+      const frontZ = -r.side * 0.307;
+      for (const drawerX of [-counterW * 0.28, 0, counterW * 0.28]) {
+        box(counterW * 0.22, 0.2, 0.018, 0xb6c3bd, drawerX, 0.58, frontZ, counter);
+        box(0.12, 0.018, 0.018, 0x647b76, drawerX, 0.59, frontZ + Math.sign(frontZ) * 0.012, counter);
+      }
+      const deskTop = 0.973;
+      const monitor = new THREE.Group();
+      box(0.44, 0.29, 0.075, 0x303a40, 0, 0, 0, monitor);
+      const monitorScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.37, 0.22), new THREE.MeshBasicMaterial({ map: TEX.ecg }));
+      monitorScreen.position.set(0, 0, r.side < 0 ? 0.039 : -0.039);
+      if (r.side > 0) monitorScreen.rotation.y = Math.PI;
+      monitor.add(monitorScreen);
+      box(0.08, 0.1, 0.08, 0x899691, 0, -0.19, 0, monitor);
+      box(0.24, 0.025, 0.15, 0xaab4ae, 0, -0.245, 0, monitor);
+      monitor.position.set(0, deskTop + 0.245, -r.side * 0.13);
+      counter.add(monitor);
+
+      if (r.zoneId === 'pharmacy' || r.zoneId === 'treatment' || r.zoneId === 'emergency' || r.zoneId === 'imaging' || r.zoneId === 'outpatient') {
+        const tray = box(0.78, 0.035, 0.34, 0xb6c7c2, -counterW * 0.28, deskTop + 0.02, r.side * 0.12, counter);
+        tray.material.metalness = 0.28;
+        for (let i = 0; i < 3; i++) {
+          const vial = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.16, 8), M([0xf1f4eb, 0x92c7d0, 0xe6cc82][i], { roughness: 0.45, transmission: 0.12 }));
+          vial.position.set(-counterW * 0.4 + i * 0.14, deskTop + 0.115, r.side * 0.12);
+          counter.add(vial);
+          const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.025, 8), M([0x3a7fb0, 0xc23b2e, 0x2e7d54][i]));
+          cap.position.set(vial.position.x, deskTop + 0.205, r.side * 0.12);
+          counter.add(cap);
+        }
+      } else if (r.zoneId === 'staff' || r.zoneId === 'lobby') {
+        for (let i = 0; i < 3; i++) {
+          box(0.42, 0.035, 0.32, [0xf4f0e5, 0xe4e9ee, 0xf5f4ec][i], counterW * 0.28, deskTop + 0.02 + i * 0.036, r.side * (0.14 - i * 0.025), counter);
+        }
+        for (let i = 0; i < 4; i++) {
+          box(0.045, 0.22, 0.18, [0x3a7fb0, 0xc2563e, 0x2e7d54, 0xd1ac59][i], counterW * 0.42, deskTop + 0.13, r.side * 0.16, counter);
+        }
+      } else if (r.zoneId === 'cafeteria') {
+        box(0.72, 0.11, 0.52, 0xe0d6bf, -counterW * 0.28, deskTop + 0.055, 0, counter);
+        for (let i = 0; i < 2; i++) {
+          const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.045, 0.13, 10), M(0xf8f4e9, { roughness: 0.82 }));
+          cup.position.set(counterW * 0.28 + i * 0.16, deskTop + 0.085, 0);
+          counter.add(cup);
+        }
+      } else if (r.zoneId === 'rehabilitation') {
+        box(0.9, 0.12, 0.42, 0x8bb8ae, -counterW * 0.28, deskTop + 0.06, 0, counter);
+        for (let i = 0; i < 2; i++) {
+          const weight = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.07, 10), M(i ? 0x65899a : 0xc47b63, { roughness: 0.74 }));
+          weight.position.set(counterW * 0.28 + i * 0.23, deskTop + 0.1, 0);
+          counter.add(weight);
+        }
+      } else if (r.zoneId === 'logistics') {
+        for (let i = 0; i < 3; i++) {
+          box(0.34, 0.26, 0.32, [0xc8b493, 0xd5c3a3, 0xbca77f][i], (i - 1) * 0.39, deskTop + 0.13, 0, counter);
+          box(0.36, 0.018, 0.03, 0xe9e1cf, (i - 1) * 0.39, deskTop + 0.13, 0.17, counter);
+        }
+      }
+      counter.position.set(cx2, 0, counterZ);
+      world.add(counter);
+      WORLD_COLLIDERS.push({ x: cx2, z: counterZ, radius: 0.9 });
     }
+
+    // 房间内部的识别物：病房给病床配输液架和床帘，功能房间按用途放候诊椅或物资架。
+    if (r.bed) {
+      addIVStand(world, r.bedX + r.side * 1.65, r.bedZ - 0.82, r.side > 0 ? 0x75aebc : 0x87b59a);
+      addCurtain(world, r.bedX - r.side * 1.7, r.bedZ + 0.55, 1.7, 0);
+    } else if (['outpatient', 'lobby', 'nursing_station'].includes(r.zoneId)) {
+      const nearDoorZ = r.corridor === 'main'
+        ? cz - r.side * 2.2
+        : (r.corridor === 'cross' ? cz + r.side * 2.2 : cz);
+      addBench(world, cx, nearDoorZ, r.corridor === 'cross' ? Math.PI / 2 : 0, r.zoneId === 'lobby' ? 0x738c9c : 0x6f8d8b);
+    } else if (['pharmacy', 'treatment', 'staff', 'logistics', 'imaging', 'rehabilitation'].includes(r.zoneId)) {
+      const shelfX = r.corridor === 'main' ? cx - r.side * 2.1 : cx - 0.9;
+      const shelfZ = r.corridor === 'main' ? cz : cz + r.side * 1.1;
+      addSupplyShelf(world, shelfX, shelfZ, r.corridor === 'cross' ? Math.PI / 2 : 0);
+    }
+
+    // 每间房都有自己的护理信息板，挂在入口对面的墙上
+    const board = new THREE.Group();
+    box(1.55, 0.9, 0.07, 0x81938e, 0, 0, 0, board);
+    box(1.45, 0.8, 0.025, 0xf3f4ec, 0, 0, 0.047, board);
+    const boardTitle = new THREE.Mesh(new THREE.PlaneGeometry(1.31, 0.27), new THREE.MeshBasicMaterial({
+      map: makeTextTexture(r.label, { w: 512, h: 128, bg: '#e8f0eb', border: '#648b83', color: '#315e61', font: 'bold 42px "Microsoft YaHei"' }),
+      side: THREE.DoubleSide,
+    }));
+    boardTitle.position.set(0, 0.22, 0.064);
+    board.add(boardTitle);
+    for (let i = 0; i < 3; i++) {
+      box(0.76, 0.018, 0.012, [0x9baca5, 0xb2bcb6, 0xa4b6ae][i], -0.18, -0.02 - i * 0.16, 0.065, board);
+      box(0.2, 0.065, 0.014, [0xe1bc68, 0xc98170, 0x79a5a0][i], 0.48, -0.025 - i * 0.16, 0.066, board);
+    }
+    if (r.bed) {
+      const backX = r.side > 0 ? r.x1 - 0.18 : r.x0 + 0.18;
+      board.position.set(backX, 2.05, cz);
+      board.rotation.y = -r.side * Math.PI / 2;
+    } else if (r.corridor === 'main') {
+      const backZ = r.side > 0 ? r.z1 - 0.18 : r.z0 + 0.18;
+      board.position.set(cx, 2.05, backZ);
+      board.rotation.y = r.side > 0 ? Math.PI : 0;
+    } else {
+      const backZ = r.side > 0 ? r.z1 - 0.18 : r.z0 + 0.18;
+      board.position.set(cx, 2.05, backZ);
+      board.rotation.y = r.side > 0 ? Math.PI : 0;
+    }
+    world.add(board);
   }
 
   // ---- 主走廊病房门 + 门牌 ----
@@ -1048,13 +1451,15 @@ function buildEnvironment() {
 
   // ---- 天花板荧光灯 + 通风口 ----
   for (let z = -CORRIDOR_HALF_L + 5; z < CORRIDOR_HALF_L; z += 5.6) {
-    const fix = box(0.5, 0.07, 2.2, 0xffffff, 0, WALL_H - 0.045, z, world, { emissive: 0xfffbee, emissiveIntensity: 0.75 });
+    box(0.72, 0.09, 2.48, 0x9da9a6, 0, WALL_H - 0.08, z, world, { roughness: 0.62, metalness: 0.12 });
+    const fix = box(0.52, 0.025, 2.12, 0xffffff, 0, WALL_H - 0.145, z, world, { emissive: 0xfffbee, emissiveIntensity: 0.82 });
     lightFixtures.push(fix);
   }
   for (const corridor of CROSS_CORRIDORS) {
     for (let x = -corridor.halfLength + 4; x < corridor.halfLength; x += 5.6) {
       if (Math.abs(x) < CORRIDOR_HALF_W + 0.6) continue;
-      const fix = box(2.2, 0.07, 0.5, 0xffffff, x, WALL_H - 0.045, corridor.z, world, { emissive: 0xfffbee, emissiveIntensity: 0.75 });
+      box(2.48, 0.09, 0.72, 0x9da9a6, x, WALL_H - 0.08, corridor.z, world, { roughness: 0.62, metalness: 0.12 });
+      const fix = box(2.12, 0.025, 0.52, 0xffffff, x, WALL_H - 0.145, corridor.z, world, { emissive: 0xfffbee, emissiveIntensity: 0.82 });
       lightFixtures.push(fix);
     }
   }
@@ -1692,8 +2097,15 @@ function makeHair(headG, style, hairColor) {
 
 /* 完整角色 */
 function buildCharacter(role) {
+  // 保持旧函数签名，允许战斗家属通过 arguments[1] 注入外观参数。
+  const appearance = arguments[1] || {};
   const root = new THREE.Group();
-  const rig = { root, role, mats: [], baseY: 0 };
+  const isFamilyBrawler = role === 'familyBrawler';
+  const isFamily = role === 'family' || isFamilyBrawler;
+  const isOrderly = role === 'orderly';
+  const isSecurity = role === 'security';
+  const familyVariant = isFamilyBrawler ? randInt(0, 2) : 0;
+  const rig = { root, role: isFamilyBrawler ? 'family' : role, mats: [], baseY: 0 };
   // Keep the authored pose unchanged while giving combat falls a hip pivot.
   const pose = new THREE.Group();
   const body = new THREE.Group();
@@ -1706,13 +2118,13 @@ function buildCharacter(role) {
 
   const isNurse = role === 'nurse' || role === 'playerNurse';
   const isPlayerNurse = role === 'playerNurse';
-  const skin = role === 'drunk' ? 0xe8b28e : isPlayerNurse ? 0xe9b78e : SKINS[randInt(0, SKINS.length - 1)];
-  const hairC = isNurse ? 0x241d18 : HAIR_DARK[randInt(0, HAIR_DARK.length - 1)];
-  const female = isNurse || (role === 'family' && Math.random() < 0.45);
+  const skin = role === 'drunk' ? 0xe8b28e : isPlayerNurse ? 0xe9b78e : isFamilyBrawler ? [0xd2a07f, 0xc58f70, 0xb97d63][familyVariant] : SKINS[randInt(0, SKINS.length - 1)];
+  const hairC = isNurse ? 0x241d18 : isFamilyBrawler ? [0x39332d, 0x51443a, 0x302b29][familyVariant] : HAIR_DARK[randInt(0, HAIR_DARK.length - 1)];
+  const female = isNurse || (isFamilyBrawler ? !!appearance.female : role === 'family' && Math.random() < 0.45);
 
   /* ---- 腿（髋-膝-脚） ---- */
-  const pantsC = isPlayerNurse ? 0x31586a : role === 'nurse' ? 0xf5e8ec : role === 'chief' ? 0x2c3038 : role === 'boss' ? 0x33383f : [0x3a4046, 0x4a4438, 0x2f3a44, 0x50524a][randInt(0, 3)];
-  const shoeC = isNurse ? 0xf8f8f5 : [0x2c2c30, 0x4a3a2c, 0x333a40][randInt(0, 2)];
+  const pantsC = isPlayerNurse ? 0xf4f5f1 : role === 'nurse' ? 0xf5f6f2 : role === 'chief' ? 0x2c3038 : role === 'boss' || isSecurity ? 0x33383f : isFamilyBrawler ? [0x33383f, 0x4a4438, 0x393d40][familyVariant] : isOrderly ? 0x35434b : [0x3a4046, 0x4a4438, 0x2f3a44, 0x50524a][randInt(0, 3)];
+  const shoeC = isNurse ? 0xf8f8f5 : isFamilyBrawler ? 0x29282a : [0x2c2c30, 0x4a3a2c, 0x333a40][randInt(0, 2)];
   for (const side of [-1, 1]) {
     const hip = new THREE.Group();
     hip.position.set(side * (isPlayerNurse ? 0.112 : 0.125), 0.92, 0);
@@ -1751,6 +2163,16 @@ function buildCharacter(role) {
         stripe.position.set(0, -0.418, 0.105 + lace * 0.035);
         knee.add(stripe);
       }
+    } else if (isFamilyBrawler) {
+      // 圆头便鞋和薄鞋底，减少家属脚部的积木感。
+      const toe = new THREE.Mesh(new THREE.SphereGeometry(0.068, 10, 8), M(shoeC, { roughness: 0.72 }));
+      toe.position.set(0, -0.444, 0.145);
+      toe.scale.set(1.0, 0.62, 0.82);
+      toe.castShadow = true;
+      knee.add(toe);
+      const sole = new THREE.Mesh(new THREE.BoxGeometry(0.138, 0.022, 0.255), M(0x1f2023, { roughness: 0.86 }));
+      sole.position.set(0, -0.478, 0.05);
+      knee.add(sole);
     }
     body.add(hip);
     rig[side < 0 ? 'legL' : 'legR'] = hip;
@@ -1772,14 +2194,14 @@ function buildCharacter(role) {
 
   if (isNurse) {
     if (isPlayerNurse) {
-      const scrub = M(0x438291, { roughness: 0.78 });
-      const scrubLight = M(0x77aab0, { roughness: 0.76 });
-      const piping = M(0xd8efeb, { roughness: 0.62 });
-      const darkTrim = M(0x2d6878, { roughness: 0.74 });
+      const scrub = M(0xf3f5f1, { roughness: 0.86, bumpMap: TEX.fabricRelief, bumpScale: 0.012 });
+      const scrubLight = M(0xffffff, { roughness: 0.8, bumpMap: TEX.fabricRelief, bumpScale: 0.008 });
+      const piping = M(0x9bc8c8, { roughness: 0.62 });
+      const darkTrim = M(0x3a8793, { roughness: 0.68 });
       rig.mats.push(scrub, scrubLight);
 
       // 一整片车削成型的刷手服：下摆、髋、收腰、胸廓、溜肩，接近真人比例
-      const body = new THREE.Mesh(new THREE.LatheGeometry([
+      const scrubProfile = [
         new THREE.Vector2(0.196, -0.31), new THREE.Vector2(0.213, -0.27),
         new THREE.Vector2(0.208, -0.19), new THREE.Vector2(0.190, -0.11),
         new THREE.Vector2(0.176, -0.03), new THREE.Vector2(0.180, 0.05),
@@ -1787,22 +2209,67 @@ function buildCharacter(role) {
         new THREE.Vector2(0.207, 0.29), new THREE.Vector2(0.196, 0.35),
         new THREE.Vector2(0.172, 0.395), new THREE.Vector2(0.130, 0.428),
         new THREE.Vector2(0.075, 0.448),
-      ], 24), scrub);
+      ];
+      const body = new THREE.Mesh(new THREE.LatheGeometry(scrubProfile, 24), scrub);
       body.scale.z = 0.74;
       body.castShadow = true;
       upper.add(body);
+      const scrubRadiusAt = y => {
+        const yy = clamp(y, scrubProfile[0].y, scrubProfile[scrubProfile.length - 1].y);
+        for (let i = 1; i < scrubProfile.length; i++) {
+          const a = scrubProfile[i - 1], b = scrubProfile[i];
+          if (yy <= b.y) return lerp(a.x, b.x, (yy - a.y) / (b.y - a.y));
+        }
+        return scrubProfile[scrubProfile.length - 1].x;
+      };
+      const scrubFrontZ = (x, y, offset = 0.006) => {
+        const r = scrubRadiusAt(y);
+        const xx = clamp(x, -r * 0.995, r * 0.995);
+        return Math.sqrt(Math.max(0, r * r - xx * xx)) * 0.74 + offset;
+      };
+      const scrubPatch = (x, y, w, h, material, offset = 0.006) => {
+        const cols = 5, rows = 4, positions = [], uvs = [], indices = [];
+        for (let row = 0; row <= rows; row++) for (let col = 0; col <= cols; col++) {
+          const px = x - w / 2 + w * col / cols;
+          const py = y - h / 2 + h * row / rows;
+          positions.push(px, py, scrubFrontZ(px, py, offset));
+          uvs.push(col / cols, row / rows);
+        }
+        for (let row = 0; row < rows; row++) for (let col = 0; col < cols; col++) {
+          const a = row * (cols + 1) + col, b = a + 1, c = a + cols + 1, d = c + 1;
+          indices.push(a, b, d, a, d, c);
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+        geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+        geo.setIndex(indices); geo.computeVertexNormals();
+        const mesh = new THREE.Mesh(geo, material);
+        mesh.castShadow = false;
+        upper.add(mesh);
+        return mesh;
+      };
+      const scrubPipe = (points, radius, material) => {
+        const curve = new THREE.CatmullRomCurve3(points.map(([x, y]) => new THREE.Vector3(x, y, scrubFrontZ(x, y, 0.009))));
+        const mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 24, radius, 6, false), material);
+        upper.add(mesh);
+        return mesh;
+      };
+      const scrubRing = (y, radius, material) => {
+        const major = scrubRadiusAt(y) + radius * 0.72;
+        const points = Array.from({ length: 32 }, (_, i) => {
+          const a = i / 32 * TAU;
+          return new THREE.Vector3(Math.cos(a) * major, y, Math.sin(a) * major * 0.74);
+        });
+        const curve = new THREE.CatmullRomCurve3(points, true);
+        const mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 64, radius, 6, true), material);
+        upper.add(mesh);
+        return mesh;
+      };
+      rig.scrubSurface = { frontZ: scrubFrontZ, patch: scrubPatch, pipe: scrubPipe, ring: scrubRing };
       // 下摆压线
-      const hemLine = new THREE.Mesh(new THREE.TorusGeometry(0.197, 0.006, 6, 24), piping);
-      hemLine.position.y = -0.305;
-      hemLine.rotation.x = Math.PI / 2;
-      hemLine.scale.y = 0.74;
-      upper.add(hemLine);
+      scrubRing(-0.305, 0.006, piping);
       // 收腰处的浅色滚边
-      const waistLine = new THREE.Mesh(new THREE.TorusGeometry(0.177, 0.007, 6, 24), darkTrim);
-      waistLine.position.y = -0.03;
-      waistLine.rotation.x = Math.PI / 2;
-      waistLine.scale.y = 0.74;
-      upper.add(waistLine);
+      scrubRing(-0.03, 0.007, darkTrim);
 
       // 背部医疗十字
       const backPatch = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.09, 0.012), piping);
@@ -1814,30 +2281,25 @@ function buildCharacter(role) {
       backCrossV.position.copy(backCrossH.position);
       upper.add(backCrossH, backCrossV);
 
-      // V 领、前襟和双口袋
-      for (const side of [-1, 1]) {
-        const collar = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.135, 0.016), piping);
-        collar.position.set(side * 0.034, 0.388, 0.121);
-        collar.rotation.z = side * -0.42;
-        upper.add(collar);
-        const pocket = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.08, 0.014), scrubLight);
-        pocket.position.set(side * 0.122, 0.09, 0.138);
-        upper.add(pocket);
-        const pocketEdge = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.011, 0.016), piping);
-        pocketEdge.position.set(side * 0.122, 0.134, 0.146);
-        upper.add(pocketEdge);
+      // V 领、门襟和口袋按躯干曲面贴合，降低浮空与切进身体的概率
+      scrubPipe([[-0.072, 0.43], [-0.042, 0.365], [0, 0.32], [0.042, 0.365], [0.072, 0.43]], 0.007, piping);
+      scrubPatch(0, 0.16, 0.014, 0.23, darkTrim, 0.009);
+      for (let i = 0; i < 3; i++) {
+        const y = 0.265 - i * 0.075;
+        const button = new THREE.Mesh(new THREE.SphereGeometry(0.009, 8, 6), M(0xd6e4e2, { metalness: 0.22, roughness: 0.38 }));
+        button.position.set(0, y, scrubFrontZ(0, y, 0.014));
+        upper.add(button);
       }
-      const placket = new THREE.Mesh(new THREE.BoxGeometry(0.013, 0.22, 0.012), darkTrim);
-      placket.position.set(0, 0.17, 0.150);
-      upper.add(placket);
-
-      // 侧缝，让制服轮廓更利落
       for (const side of [-1, 1]) {
-        const seam = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.3, 0.014), scrubLight);
-        seam.position.set(side * 0.196, 0.17, 0.03);
-        seam.rotation.z = side * 0.05;
-        upper.add(seam);
+        scrubPatch(side * 0.116, 0.075, 0.102, 0.105, scrubLight, 0.006);
+        scrubPatch(side * 0.116, 0.126, 0.104, 0.012, piping, 0.009);
+        const seamPoints = [-0.23, -0.08, 0.11, 0.28].map(y => [side * scrubRadiusAt(y) * 0.79, y]);
+        scrubPipe(seamPoints, 0.0035, scrubLight);
       }
+      // 小红十字绣在左胸袋上，蓝绿滚边保留制服识别色
+      const crossRed = M(0xc23b2e, { roughness: 0.52 });
+      scrubPatch(-0.116, 0.082, 0.038, 0.009, crossRed, 0.015);
+      scrubPatch(-0.116, 0.082, 0.009, 0.038, crossRed, 0.016);
     } else {
     // 护士连衣裙（车削成型裙摆）
     const dressMat = M(0xf2a0b5, { roughness: 0.75 });
@@ -1899,11 +2361,16 @@ function buildCharacter(role) {
     if (role === 'chief') jacketC = 0xf2f2ec;
     else if (role === 'boss') jacketC = 0xf5f3ea;
     else if (role === 'drunk') jacketC = 0x5c8a4e;
+    else if (isFamilyBrawler) jacketC = [0x74604d, 0x526a78, 0x7b5148][familyVariant];
+    else if (isOrderly) jacketC = 0x6caaa5;
+    else if (isSecurity) jacketC = 0x2d4e63;
     else jacketC = [0x8a9aa5, 0x74624a, 0x5c6e46, 0x94553f, 0x4a5a6e, 0x6e4a5a, 0x50606e][randInt(0, 6)];
-    const torsoMat = M(jacketC, { roughness: 0.88 });
+    const torsoMat = M(jacketC, isFamilyBrawler
+      ? { roughness: 0.94, bumpMap: TEX.fabricRelief, bumpScale: 0.012 }
+      : { roughness: 0.88 });
     rig.mats.push(torsoMat);
-    const w = role === 'boss' ? 1.3 : 1;
-    const torsoGeometry = role === 'family'
+    const w = role === 'boss' ? 1.3 : isFamilyBrawler ? [1.08, 0.98, 1.02][familyVariant] : 1;
+    const torsoGeometry = role === 'family' || isFamilyBrawler
       ? new THREE.LatheGeometry([
           new THREE.Vector2(0.16, -0.10), new THREE.Vector2(0.18, -0.06),
           new THREE.Vector2(0.19, 0.05), new THREE.Vector2(0.17, 0.16),
@@ -1914,25 +2381,47 @@ function buildCharacter(role) {
       : new THREE.SphereGeometry(0.245, 14, 12);
     const torso = new THREE.Mesh(torsoGeometry, torsoMat);
     torso.position.y = 0.22;
-    torso.scale.set(0.85 * w, role === 'family' ? 1 : 1.28, 0.62 * (role === 'boss' ? 0.95 : 0.72));
+    torso.scale.set(0.85 * w, isFamily ? 1 : 1.28, 0.62 * (role === 'boss' ? 0.95 : 0.72));
     torso.castShadow = true;
     upper.add(torso);
     rig.torso = torso;
     // 衬衫门襟 + 纽扣
-    const placket = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.34, 0.02), M(0xf8f8f4));
-    placket.position.set(0, 0.22, 0.155 * (role === 'boss' ? 1.1 : 1));
+    const shirtMat = M(isFamilyBrawler ? [0xd8cbb8, 0xc9d3d4, 0xe2d4c7][familyVariant] : 0xf8f8f4, { roughness: 0.9 });
+    const placket = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.34, 0.02), shirtMat);
+    const chestZ = isFamilyBrawler ? 0.108 : 0.155 * (role === 'boss' ? 1.1 : 1);
+    placket.position.set(0, 0.22, chestZ);
     upper.add(placket);
     for (let i = 0; i < 3; i++) {
-      const btn = new THREE.Mesh(new THREE.SphereGeometry(0.011, 6, 6), M(0x2c3036));
-      btn.position.set(0, 0.32 - i * 0.1, 0.165 * (role === 'boss' ? 1.1 : 1));
+      const btn = new THREE.Mesh(new THREE.SphereGeometry(0.011, 6, 6), M(isFamilyBrawler ? 0x8f7b61 : 0x2c3036, { metalness: isFamilyBrawler ? 0.25 : 0.04, roughness: 0.55 }));
+      btn.position.set(0, 0.32 - i * 0.1, isFamilyBrawler ? 0.119 : 0.165 * (role === 'boss' ? 1.1 : 1));
       upper.add(btn);
     }
     // 领子
     for (const side of [-1, 1]) {
-      const lapel = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.14, 0.018), M(0xf8f8f4));
-      lapel.position.set(side * 0.055, 0.36, 0.145);
+      const lapel = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.14, 0.018), shirtMat);
+      lapel.position.set(side * 0.055, 0.36, isFamilyBrawler ? 0.105 : 0.145);
       lapel.rotation.z = side * 0.35;
       upper.add(lapel);
+    }
+    if (isFamilyBrawler) {
+      const pocketMat = M(0x85725d, { roughness: 0.94, bumpMap: TEX.fabricRelief, bumpScale: 0.01 });
+      for (const side of [-1, 1]) {
+        const pocket = new THREE.Mesh(new THREE.BoxGeometry(0.084, 0.092, 0.012), pocketMat);
+        pocket.position.set(side * 0.115, 0.21, 0.083);
+        upper.add(pocket);
+        const flap = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.018, 0.016), shirtMat);
+        flap.position.set(side * 0.115, 0.255, 0.091);
+        upper.add(flap);
+      }
+      // 腰带和金属扣让上衣、裤子的连接更清楚，也帮助俯视镜头读出腰线。
+      const belt = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.018, 7, 20), M(0x403329, { roughness: 0.72 }));
+      belt.position.set(0, -0.055, 0.015);
+      belt.rotation.x = Math.PI / 2;
+      belt.scale.z = 0.76;
+      upper.add(belt);
+      const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.045, 0.018), M(0xb18b4b, { metalness: 0.62, roughness: 0.38 }));
+      buckle.position.set(0, -0.055, 0.155);
+      upper.add(buckle);
     }
     // 领带（科长/副院长）
     if (role === 'chief' || role === 'boss') {
@@ -1969,7 +2458,7 @@ function buildCharacter(role) {
   }
 
   /* ---- 手臂（肩-肘-手） ---- */
-  const sleeveC = isPlayerNurse ? 0x438291 : role === 'nurse' ? 0xf2a0b5 : role === 'chief' || role === 'boss' ? 0xf2f2ec : role === 'drunk' ? 0x5c8a4e : null;
+  const sleeveC = isPlayerNurse ? 0xf3f5f1 : isFamilyBrawler ? [0x665340, 0x465c68, 0x6b443d][familyVariant] : role === 'nurse' ? 0xf5f6f2 : role === 'chief' || role === 'boss' ? 0xf2f2ec : role === 'drunk' ? 0x5c8a4e : isOrderly ? 0x4f918d : isSecurity ? 0x2d4e63 : null;
   for (const side of [-1, 1]) {
     const shoulder = new THREE.Group();
     shoulder.position.set(side * (isPlayerNurse ? 0.20 : role === 'boss' ? 0.3 : 0.245), isPlayerNurse ? 0.37 : 0.46, 0);
@@ -1992,7 +2481,7 @@ function buildCharacter(role) {
     const elbow = new THREE.Group();
     elbow.position.y = -0.25;
     shoulder.add(elbow);
-    const foreC = (role === 'chief' || role === 'boss') ? 0xf2f2ec : (isNurse || role === 'family' || role === 'drunk') ? skin : 0x8a9aa5;
+    const foreC = (role === 'chief' || role === 'boss' || isSecurity) ? (isSecurity ? 0x283642 : 0xf2f2ec) : (isNurse || isFamily || role === 'drunk' || isOrderly) ? skin : 0x8a9aa5;
     const forearm = new THREE.Mesh(new THREE.CapsuleGeometry(isPlayerNurse ? 0.036 : 0.042, isPlayerNurse ? 0.17 : 0.16, 4, 10), M(foreC));
     forearm.position.y = -0.11;
     forearm.castShadow = true;
@@ -2019,6 +2508,12 @@ function buildCharacter(role) {
       thumb.position.set(side * -0.044, -0.262, 0.016);
       thumb.rotation.z = side * 0.7;
       elbow.add(thumb);
+    }
+    if (isFamilyBrawler) {
+      const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.048, 0.008, 6, 12), M(0x8c765f, { roughness: 0.82 }));
+      cuff.position.y = -0.205;
+      cuff.rotation.x = Math.PI / 2;
+      shoulder.add(cuff);
     }
     elbow.rotation.x = -0.22;
     upper.add(shoulder);
@@ -2067,8 +2562,8 @@ function buildCharacter(role) {
   const faceOpt = {
     skin, hair: hairC,
     refined: isPlayerNurse,
-    angry: !isNurse,
-    smile: isNurse,
+    angry: !isNurse && !isOrderly && !isSecurity,
+    smile: isNurse || isOrderly,
     blush: isNurse || role === 'drunk',
     noseColor: role === 'drunk' ? 0xd86a5a : null,
     iris: role === 'boss' ? 0x3a2c20 : undefined,
@@ -2080,6 +2575,7 @@ function buildCharacter(role) {
   let hairStyle = 'short';
   if (isPlayerNurse) hairStyle = 'nurseTied';
   else if (role === 'nurse') hairStyle = 'bob';
+  else if (isFamilyBrawler) hairStyle = 'messy';
   else if (role === 'chief') hairStyle = 'combover';
   else if (role === 'boss') hairStyle = 'thinning';
   else if (role === 'drunk') hairStyle = 'messy';
@@ -2170,36 +2666,53 @@ function buildCharacter(role) {
     hairClip.rotation.z = -0.35;
     headG.add(hairClip);
 
+    // 白色护士帽：贴在头顶，红十字和蓝绿色细边与刷手服配色呼应
+    const cap = new THREE.Group();
+    const capWhite = M(0xfafbf8, { roughness: 0.72, bumpMap: TEX.fabricRelief, bumpScale: 0.006 });
+    const capCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.106, 0.12, 0.075, 12), capWhite);
+    capCrown.position.y = 0.025;
+    capCrown.castShadow = true;
+    cap.add(capCrown);
+    const capTop = new THREE.Mesh(new THREE.CircleGeometry(0.106, 12), capWhite);
+    capTop.rotation.x = -Math.PI / 2;
+    capTop.position.y = 0.064;
+    cap.add(capTop);
+    const capBand = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.006, 5, 16), M(0x9bc8c8, { roughness: 0.62 }));
+    capBand.position.y = -0.01;
+    capBand.rotation.x = Math.PI / 2;
+    cap.add(capBand);
+    const capCrossMat = M(0xc23b2e, { roughness: 0.52 });
+    const capCrossH = new THREE.Mesh(new THREE.BoxGeometry(0.047, 0.014, 0.008), capCrossMat);
+    const capCrossV = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.047, 0.008), capCrossMat);
+    capCrossH.position.set(0, 0.026, 0.116);
+    capCrossV.position.copy(capCrossH.position);
+    cap.add(capCrossH, capCrossV);
+    cap.position.set(0, 0.148, -0.018);
+    cap.rotation.x = -0.08;
+    headG.add(cap);
+
     // 胸牌、笔和连续软管听诊器
     const badgeTex = makeTextTexture('实习护士', { w: 256, h: 128, bg: '#f9fbf8', color: '#225c72', font: 'bold 48px "Microsoft YaHei", sans-serif', border: '#6ca5ae' });
-    const badgeFrame = new THREE.Mesh(new THREE.BoxGeometry(0.151, 0.088, 0.014), M(0xdde9e5, { roughness: 0.5 }));
-    badgeFrame.position.set(0.06, 0.20, 0.147);
-    upper.add(badgeFrame);
-    const badge = new THREE.Mesh(new THREE.PlaneGeometry(0.137, 0.071), new THREE.MeshBasicMaterial({ map: badgeTex, transparent: true, side: THREE.DoubleSide }));
-    badge.position.set(0.06, 0.20, 0.155);
-    upper.add(badge);
+    const badgeFrameMat = M(0xdde9e5, { roughness: 0.5 });
+    rig.scrubSurface.patch(0.06, 0.20, 0.151, 0.088, badgeFrameMat, 0.009);
+    rig.scrubSurface.patch(0.06, 0.20, 0.137, 0.071, new THREE.MeshBasicMaterial({ map: badgeTex, transparent: true, side: THREE.DoubleSide }), 0.015);
     const pen = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.12, 7), M(0x244b67, { roughness: 0.4, metalness: 0.16 }));
-    pen.position.set(-0.118, 0.14, 0.145);
+    pen.position.set(0.148, 0.14, rig.scrubSurface.frontZ(0.148, 0.14, 0.018));
     pen.rotation.z = -0.15;
     upper.add(pen);
     const tubeMat = M(0x263c46, { roughness: 0.58, metalness: 0.12 });
-    const tubePath = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-0.092, 0.40, 0.118),
-      new THREE.Vector3(-0.125, 0.30, 0.15),
-      new THREE.Vector3(-0.14, 0.15, 0.157),
-      new THREE.Vector3(-0.07, 0.09, 0.16),
-      new THREE.Vector3(0.035, 0.105, 0.16),
-      new THREE.Vector3(0.092, 0.19, 0.15),
-    ]);
-    upper.add(new THREE.Mesh(new THREE.TubeGeometry(tubePath, 20, 0.009, 6, false), tubeMat));
+    rig.scrubSurface.pipe([
+      [-0.082, 0.405], [-0.118, 0.30], [-0.137, 0.12], [-0.128, -0.055],
+      [-0.07, -0.142], [0.035, -0.158], [0.119, -0.11], [0.12, 0.015], [0.09, 0.22],
+    ], 0.008, tubeMat);
     for (const side of [-1, 1]) {
       const earTip = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 6), M(0xd3d9dc, { metalness: 0.55, roughness: 0.3 }));
-      earTip.position.set(side * 0.09, 0.40, 0.115);
+      earTip.position.set(side * 0.082, 0.405, rig.scrubSurface.frontZ(side * 0.082, 0.405, 0.014));
       upper.add(earTip);
     }
     const diaphragm = new THREE.Mesh(new THREE.CylinderGeometry(0.033, 0.033, 0.014, 14), M(0xbac8c9, { metalness: 0.68, roughness: 0.28 }));
     diaphragm.rotation.x = Math.PI / 2;
-    diaphragm.position.set(-0.055, 0.095, 0.166);
+    diaphragm.position.set(0.08, -0.12, rig.scrubSurface.frontZ(0.08, -0.12, 0.017));
     upper.add(diaphragm);
 
     // 运动手表与织物腰带
@@ -2209,11 +2722,7 @@ function buildCharacter(role) {
     const watchFace = new THREE.Mesh(new THREE.BoxGeometry(0.057, 0.043, 0.012), M(0x27363b, { metalness: 0.35, roughness: 0.28 }));
     watchFace.position.set(0, -0.125, 0.05);
     rig.elbowL.add(watchFace);
-    const belt = new THREE.Mesh(new THREE.TorusGeometry(0.196, 0.008, 6, 20), M(0x2e6d78, { roughness: 0.65 }));
-    belt.position.y = -0.03;
-    belt.rotation.x = Math.PI / 2;
-    belt.scale.set(1, 0.74, 1);
-    upper.add(belt);
+    rig.scrubSurface.ring(-0.03, 0.008, M(0x2e6d78, { roughness: 0.65 }));
   }
   // 科长眼镜
   if (role === 'chief') {
@@ -2231,13 +2740,17 @@ function buildCharacter(role) {
     headG.add(bridge);
   }
   // 大爷胡子
-  if (role === 'family' && !female && Math.random() < 0.35) {
+  if (isFamily && !female && (isFamilyBrawler || Math.random() < 0.35)) {
     for (const side of [-1, 1]) {
       const m = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.014, 0.02), M(hairC));
       m.position.set(side * 0.022, -0.05, 0.148);
       m.rotation.z = side * 0.25;
       headG.add(m);
     }
+    const chinStubble = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 8, 0, TAU, 0.22, Math.PI * 0.42), M(hairC, { roughness: 0.96 }));
+    chinStubble.position.set(0, -0.085, 0.112);
+    chinStubble.scale.set(1.1, 0.55, 0.42);
+    headG.add(chinStubble);
   }
   // 副院长双下巴
   if (role === 'boss') {
@@ -2245,6 +2758,71 @@ function buildCharacter(role) {
     chin.position.set(0, -0.115, 0.06);
     chin.scale.set(1.15, 0.7, 0.9);
     headG.add(chin);
+  }
+
+  // 角色识别细节：都挂在现有骨骼下，走路、攻击和倒地时会一起跟随。
+  if (role === 'nurse') {
+    const patchWhite = M(0xf9faf5, { roughness: 0.74 });
+    const patchRed = M(0xc23b2e, { roughness: 0.52 });
+    for (const side of [-1, 1]) {
+      const patch = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, 0.012), patchWhite);
+      patch.position.set(0, -0.12, 0.052);
+      rig[side < 0 ? 'armL' : 'armR'].add(patch);
+      const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.009, 0.014), patchRed);
+      const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.009, 0.04, 0.014), patchRed);
+      crossH.position.set(0, -0.12, 0.061); crossV.position.copy(crossH.position);
+      rig[side < 0 ? 'armL' : 'armR'].add(crossH, crossV);
+    }
+    const waist = new THREE.Mesh(new THREE.TorusGeometry(0.205, 0.012, 6, 24), M(0xd9a0b0, { roughness: 0.72 }));
+    waist.position.y = -0.08; waist.rotation.x = Math.PI / 2; waist.scale.z = 0.8;
+    upper.add(waist);
+  }
+
+  if (role === 'family') {
+    // 探视家属的斜挎包和肩带，让普通家属与敌人、医护角色快速分开。
+    const strap = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.82, 0.018), M(0x5a4a3f, { roughness: 0.86 }));
+    strap.position.set(-0.075, 0.04, 0.13); strap.rotation.z = -0.28; upper.add(strap);
+    const bag = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.16, 0.09), M(0x8c604a, { roughness: 0.88 }));
+    bag.position.set(0.14, -0.17, 0.13); bag.castShadow = true; upper.add(bag);
+    const flap = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.035, 0.098), M(0xa47b5d, { roughness: 0.84 }));
+    flap.position.set(0.14, -0.095, 0.132); upper.add(flap);
+    const clasp = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.028, 0.012), M(0xd0aa5b, { metalness: 0.58, roughness: 0.38 }));
+    clasp.position.set(0.14, -0.115, 0.185); upper.add(clasp);
+  }
+
+  if (role === 'drunk') {
+    // 松垮外套下露出腹部，配合红鼻子和酒瓶形成清晰的醉酒体态。
+    const belly = new THREE.Mesh(new THREE.SphereGeometry(0.245, 14, 10), M(0x5c8a4e, { roughness: 0.9 }));
+    belly.position.set(0, 0.04, 0.095); belly.scale.set(1.03, 0.82, 0.78); belly.castShadow = true; upper.add(belly);
+    const hem = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.014, 6, 20), M(0x3e6237, { roughness: 0.92 }));
+    hem.position.set(0, -0.22, 0.02); hem.rotation.x = Math.PI / 2; hem.scale.z = 0.78; upper.add(hem);
+    const stain = new THREE.Mesh(new THREE.SphereGeometry(0.034, 8, 6), M(0x3e6237, { roughness: 0.95 }));
+    stain.position.set(0.105, 0.22, 0.17); stain.scale.set(1.5, 0.55, 0.25); upper.add(stain);
+  }
+
+  if (role === 'chief') {
+    const gold = M(0xc8a24a, { metalness: 0.55, roughness: 0.36 });
+    for (const side of [-1, 1]) {
+      const epaulet = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.035, 0.12), gold);
+      epaulet.position.set(0, -0.035, 0.015);
+      rig[side < 0 ? 'armL' : 'armR'].add(epaulet);
+      for (let i = 0; i < 2; i++) {
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.012, 0.13), M(0x2c4a7a, { roughness: 0.46 }));
+        stripe.position.set((i - 0.5) * 0.036, -0.06, 0.018);
+        rig[side < 0 ? 'armL' : 'armR'].add(stripe);
+      }
+    }
+    const badge = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.075, 0.014), M(0xe8e2c8, { metalness: 0.28, roughness: 0.54 }));
+    badge.position.set(0.105, 0.17, 0.17); upper.add(badge);
+    const badgeMark = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.012, 0.018), M(0x2c4a7a, { roughness: 0.45 }));
+    badgeMark.position.set(0.105, 0.17, 0.18); upper.add(badgeMark);
+  }
+
+  if (role === 'boss') {
+    const pocket = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.075, 0.018), M(0xa82a3a, { roughness: 0.58 }));
+    pocket.position.set(0.13, 0.22, 0.19); pocket.rotation.z = -0.12; upper.add(pocket);
+    const chain = new THREE.Mesh(new THREE.TorusGeometry(0.105, 0.007, 5, 18, Math.PI * 0.92), M(0xd8b04a, { metalness: 0.7, roughness: 0.28 }));
+    chain.position.set(-0.08, 0.14, 0.19); chain.rotation.x = Math.PI / 2; upper.add(chain);
   }
 
   /* ---- 手持道具 ---- */
@@ -2317,7 +2895,7 @@ function buildCharacter(role) {
   root.add(koG);
   rig.koStars = koG;
 
-  if (['family', 'drunk', 'chief', 'boss'].includes(role)) {
+  if (['family', 'familyBrawler', 'drunk', 'chief', 'boss'].includes(role)) {
     const warning = new THREE.Shape();
     warning.moveTo(0, 0);
     for (let i = 0; i <= 24; i++) {
@@ -2339,11 +2917,18 @@ function buildCharacter(role) {
     rig.attackTell = attackTell;
   }
 
+  if (isNurse) attachNurseModel(rig);
   return rig;
 }
 
 /* ---------------- 动画 ---------------- */
 function animWalk(rig, phase, amp = 1, armAmp = 1) {
+  if (rig.modelActions && armAmp > 0) {
+    const clip = amp > 1.1 ? 'Run' : 'Walk';
+    if (setNurseMotion(rig, clip)) return;
+  } else if (rig.modelActions) {
+    setNurseMotion(rig, null);
+  }
   const s = Math.sin(phase), c = Math.sin(phase + Math.PI);
   rig.legL.rotation.x = s * 0.52 * amp;
   rig.legR.rotation.x = c * 0.52 * amp;
@@ -2361,6 +2946,7 @@ function animWalk(rig, phase, amp = 1, armAmp = 1) {
   if (rig.hair?.pony) rig.hair.pony.rotation.z = Math.sin(phase) * 0.11;
 }
 function animIdle(rig, t) {
+  if (setNurseMotion(rig, 'Idle')) return;
   const b = Math.sin(t * 2.2) * 0.03;
   rig.legL.rotation.x = lerp(rig.legL.rotation.x, 0, 0.18);
   rig.legR.rotation.x = lerp(rig.legR.rotation.x, 0, 0.18);
@@ -2377,7 +2963,9 @@ function animIdle(rig, t) {
   rig.root.position.y = lerp(rig.root.position.y, rig.baseY, 0.2);
   if (rig.hair?.pony) rig.hair.pony.rotation.z = lerp(rig.hair.pony.rotation.z, Math.sin(t * 1.5) * 0.025, 0.12);
 }
+
 function animGuard(rig, t) {
+  if (rig.modelActions) setNurseMotion(rig, null);
   const breath = Math.sin(t * 2.1) * 0.025;
   rig.armL.rotation.x = lerp(rig.armL.rotation.x, -0.52 + breath, 0.16);
   rig.armR.rotation.x = lerp(rig.armR.rotation.x, -0.72 - breath, 0.16);
@@ -2791,6 +3379,7 @@ function playerAttackUpdate(dt) {
   const hitAt = 0.24, hitWindow = 0.13, end = 0.68;
   const t = p.attackT;
   const r = p.rig;
+  const tunedForNurseModel = r.modelReady;
   // 蓄势 → 重心转移 → 挥击 → 收势；第三击使用双手重击。
   const smashHit = step === 2;
   const side = step === 1 ? -1 : 1;
@@ -2800,11 +3389,14 @@ function playerAttackUpdate(dt) {
   const supportElbow = step === 1 ? r.elbowR : r.elbowL;
   if (t < hitAt) {
     const load = Math.min(1, t / hitAt);
-    arm.rotation.x = lerp(arm.rotation.x, smashHit ? -2.7 : -2.35, 0.18 + load * 0.12);
+    const windupAngle = tunedForNurseModel
+      ? (smashHit ? -0.9 : -0.62)
+      : (smashHit ? -2.7 : -2.35);
+    arm.rotation.x = lerp(arm.rotation.x, windupAngle, 0.18 + load * 0.12);
     arm.rotation.z = lerp(arm.rotation.z, side * 0.2, 0.14);
-    elbow.rotation.x = lerp(elbow.rotation.x, smashHit ? -0.95 : -0.78, 0.16);
-    supportArm.rotation.x = lerp(supportArm.rotation.x, smashHit ? -2.35 : -0.65, 0.16);
-    supportElbow.rotation.x = lerp(supportElbow.rotation.x, -0.72, 0.16);
+    elbow.rotation.x = lerp(elbow.rotation.x, tunedForNurseModel ? -0.48 : smashHit ? -0.95 : -0.78, 0.16);
+    supportArm.rotation.x = lerp(supportArm.rotation.x, tunedForNurseModel ? -0.3 : smashHit ? -2.35 : -0.65, 0.16);
+    supportElbow.rotation.x = lerp(supportElbow.rotation.x, tunedForNurseModel ? -0.42 : -0.72, 0.16);
     r.upper.rotation.y = lerp(r.upper.rotation.y, side * (smashHit ? 0.5 : 0.38), 0.16);
     r.upper.rotation.x = lerp(r.upper.rotation.x, -0.08, 0.16);
     r.legL.rotation.x = lerp(r.legL.rotation.x, -0.12, 0.14);
@@ -2812,20 +3404,20 @@ function playerAttackUpdate(dt) {
     r.kneeR.rotation.x = lerp(r.kneeR.rotation.x, -0.24, 0.14);
   } else if (t < hitAt + hitWindow) {
     const strike = Math.min(1, (t - hitAt) / hitWindow);
-    arm.rotation.x = lerp(arm.rotation.x, smashHit ? 0.95 : 0.82, 0.55 + strike * 0.2);
+    arm.rotation.x = lerp(arm.rotation.x, tunedForNurseModel ? (smashHit ? 1.05 : 0.9) : smashHit ? 0.95 : 0.82, 0.55 + strike * 0.2);
     arm.rotation.z = lerp(arm.rotation.z, -side * 0.12, 0.42);
     elbow.rotation.x = lerp(elbow.rotation.x, -0.28, 0.4);
-    supportArm.rotation.x = lerp(supportArm.rotation.x, -0.82, 0.28);
-    supportElbow.rotation.x = lerp(supportElbow.rotation.x, -0.55, 0.28);
+    supportArm.rotation.x = lerp(supportArm.rotation.x, tunedForNurseModel ? -0.42 : -0.82, 0.28);
+    supportElbow.rotation.x = lerp(supportElbow.rotation.x, tunedForNurseModel ? -0.42 : -0.55, 0.28);
     r.upper.rotation.y = lerp(r.upper.rotation.y, -side * 0.4, 0.42);
     r.upper.rotation.x = lerp(r.upper.rotation.x, 0.06, 0.38);
   } else {
     const recover = Math.min(1, (t - hitAt - hitWindow) / (end - hitAt - hitWindow));
-    arm.rotation.x = lerp(arm.rotation.x, -0.16, 0.12 + recover * 0.12);
+    arm.rotation.x = lerp(arm.rotation.x, tunedForNurseModel ? -0.04 : -0.16, 0.12 + recover * 0.12);
     arm.rotation.z = lerp(arm.rotation.z, side * 0.08, 0.16);
     elbow.rotation.x = lerp(elbow.rotation.x, -0.3, 0.16);
-    supportArm.rotation.x = lerp(supportArm.rotation.x, -0.48, 0.16);
-    supportElbow.rotation.x = lerp(supportElbow.rotation.x, -0.48, 0.16);
+    supportArm.rotation.x = lerp(supportArm.rotation.x, tunedForNurseModel ? -0.18 : -0.48, 0.16);
+    supportElbow.rotation.x = lerp(supportElbow.rotation.x, tunedForNurseModel ? -0.3 : -0.48, 0.16);
     r.upper.rotation.y = lerp(r.upper.rotation.y, 0, 0.16);
     r.upper.rotation.x = lerp(r.upper.rotation.x, 0, 0.16);
     r.legL.rotation.x = lerp(r.legL.rotation.x, 0, 0.14);
@@ -2899,6 +3491,15 @@ function doPlayerHit(step) {
     hitAny = true;
     if (!soundTarget) soundTarget = npc;
     hitAmbientNPC(npc, f, dmg, knock);
+  }
+  // 近战也能把设备撞开：推车/理疗仪留下位移反馈，但不凭空增加伤害。
+  for (const prop of pushables.props) {
+    if (prop.removed) continue;
+    const d = new THREE.Vector3(prop.pos.x - player.pos.x, 0, prop.pos.z - player.pos.z);
+    const dist = d.length();
+    if (dist > range + prop.def.radius || Math.abs(angleDiff(player.yaw, Math.atan2(d.x, d.z))) > arc) continue;
+    pushables.applyImpulse(prop, f, heavy ? 1 : 0.62);
+    hitAny = true;
   }
   if (hitAny) {
     player.combo++;
@@ -3058,6 +3659,8 @@ function updatePlayer(dt) {
     AudioSys.footstep(wantRun);
   }
 
+  if (p.rig.modelActions && p.state !== 'normal') setNurseMotion(p.rig, null);
+
   {
     const [tx, tz] = trimAt(p.pos.x, p.pos.z, 0.6);
     p.pos.x = tx; p.pos.z = tz;
@@ -3101,7 +3704,7 @@ const NPC_IDENTITY = { elderLi: 'patient', auntWang: 'patient', internZhou: 'sta
 
 // 保卫科：南翼康复区巡逻。身份固定为 security，挑衅后先警告再追击。
 const SECURITY_DEF = {
-  id: 'guardLiu', name: '保卫科·刘队', role: 'nurse', identityKey: 'security', key: false, room: null,
+  id: 'guardLiu', name: '保卫科·刘队', role: 'security', identityKey: 'security', key: false, room: null,
   personality: { patience: 0.35, temper: 0.2 },
   route: [[-8, 40], [0, 41], [8, 40]],
   lines: { idle: ['康复区这边我看着，别闹事。', '走廊别堵着，让一让。'], hit: ['住手！', '闹事我可不客气。'] },
@@ -3195,6 +3798,7 @@ function updateAmbientNPCs(dt) {
   for (const npc of ambientNpcs) {
     const rig = npc.rig;
     if (npc.downT > 0) {
+      setNurseMotion(rig, null);
       npc.downT = Math.max(0, npc.downT - dt);
       rig.koStars.rotation.y += dt * 4;
       if (!npc.downT) { npc.hp = 80; npc.fearT = 2; remember(npc.brain, 'witness', game.time, '刚被人打倒'); rig.koStars.visible = false; rig.root.rotation.x = 0; }
@@ -3325,6 +3929,7 @@ const storyRt = createStoryRuntime();
 let storyTimer = 16;
 let storyChoiceOpen = false;
 let choiceDef = null;
+let taskChoiceOptions = null;
 let pendingFollowUp = null;
 const choiceUI = { root: null, title: null, body: null, list: null };
 
@@ -3453,16 +4058,38 @@ function handleStoryEvent(ev) {
 }
 
 function chooseStoryOption(index) {
-  if (!storyChoiceOpen || !choiceDef) return;
+  if (!storyChoiceOpen) return;
+  if (taskChoiceOptions) {
+    const nextTask = taskChoiceOptions[index];
+    if (nextTask == null) return;
+    taskChoiceOptions = null;
+    storyChoiceOpen = false;
+    if (choiceUI.root) choiceUI.root.classList.remove('show');
+    game.state = 'playing';
+    if (!isTouch) canvas.requestPointerLock && canvas.requestPointerLock();
+    startTask(nextTask);
+    return;
+  }
+  if (!choiceDef) return;
   const choice = choiceDef.choices[index];
   if (!choice) return;
   const res = resolveChoice(storyRt, choice.id, { now: game.time });
   if (!res.ok) return;
   const def = choiceDef;
   closeStoryChoice();
-  canvas.requestPointerLock && canvas.requestPointerLock();
+  if (!isTouch) canvas.requestPointerLock && canvas.requestPointerLock();
   showBanner(def.title, res.text, 3400);
-  for (const ev of res.events) handleStoryEvent(ev);
+  if (res.effects.relation) {
+    for (const npc of ambientNpcs) {
+      if (npc.downT > 0 || npc.pos.distanceTo(player.pos) > 12) continue;
+      npc.brain.relations.player = clamp((npc.brain.relations.player || 0) + res.effects.relation * 0.55, -1, 1);
+      npc.reaction.threat = clamp(npc.reaction.threat - res.effects.relation * 1.5, 0, 12);
+    }
+  }
+  for (const ev of res.events) {
+    noteSharedEvent(storyRt, ev, game.time);
+    handleStoryEvent(ev);
+  }
   if (res.followUp) {
     // 后续事件不立即开始，等玩家回到可操作状态再尝试，避免卡住事件图
     pendingFollowUp = res.followUp;
@@ -3576,7 +4203,8 @@ function syncPushableMeshes() {
 }
 
 function updatePushables(dt) {
-  pushables.update(dt, { pos: player.pos, yaw: player.yaw, radius: 0.34 }, ambientNpcs);
+  // 小推车和理疗仪也能撞到闹事者；倒地与已击败角色由模块跳过。
+  pushables.update(dt, { pos: player.pos, yaw: player.yaw, radius: 0.34 }, [...ambientNpcs, ...enemies]);
   syncPushableMeshes();
 }
 
@@ -3608,6 +4236,13 @@ function handlePushableEvent(ev) {
     const [tx, tz] = trimAt(npc.pos.x, npc.pos.z, 0.55);
     npc.pos.set(tx, 0, tz);
     AudioSys.hurt(soundPanAt(npc.pos));
+  } else {
+    const enemy = enemies.find(e => e.id === ev.npcId && !e.dead);
+    if (enemy) {
+      const dir = new THREE.Vector3(ev.dir.x, 0, ev.dir.z);
+      hitEnemy(enemy, Math.round(10 + (ev.strength || 0) * 16), dir, 2 + (ev.strength || 0) * 2, false, false);
+      AudioSys.hit(0.8 + (ev.strength || 0) * 0.5, 'metal', soundPanAt(enemy.pos));
+    }
   }
   // 撞到人给玩家一个直接反馈：轻震屏幕 + 撞击声 + 浮字；只在力度足够时给，避免连蹭刷屏
   const strength = ev.strength ?? 0;
@@ -3627,14 +4262,16 @@ initPushables();
 
 /* ---------------- 敌人 ---------------- */
 const enemies = [];
+let enemySequence = 0;
 
 function spawnEnemy(type, pos) {
   const def = ENEMY_DEFS[type];
-  const rig = buildCharacter(type === 'chief' ? 'chief' : type === 'boss' ? 'boss' : type === 'drunk' ? 'drunk' : 'family');
+  const rig = buildCharacter(type === 'chief' ? 'chief' : type === 'boss' ? 'boss' : type === 'drunk' ? 'drunk' : type === 'family' ? 'familyBrawler' : 'family');
   rig.root.scale.setScalar(def.scale);
   if (rig.attackTell) rig.attackTell.scale.setScalar((def.attackRange + 0.5) / (1.78 * def.scale));
   const name = type === 'family' ? FAMILY_NAMES[randInt(0, FAMILY_NAMES.length - 1)] : { chief: '难缠患者', boss: '医闹头目', drunk: '醉酒闹事者' }[type];
   const e = {
+    id: `enemy_${++enemySequence}`,
     type, def, name, rig,
     pos: pos.clone(), yaw: 0,
     hp: def.hp, maxHp: def.hp,
@@ -3753,9 +4390,11 @@ function hitEnemy(e, dmg, dir, knock, heavy = false, fromSpray = false, weaponEf
   if (e.dead) return;
   const wasDown = e.state === 'down' || e.state === 'getup';
   const vfxShape = weaponEffect && weaponEffect.shape;
+  let blockedHit = false;
   if (vfxShape && weaponFx(vfxShape)) { e.fxTint = weaponFx(vfxShape).color; e.fxTintT = 0.16; }
   // 重击会破防：第三下与武器挥击无视难缠患者的格挡；手术刀突刺(pierce)也直接破防
   if (e.def.block && !fromSpray && !heavy && Math.random() < 0.22 && e.state !== 'stagger' && !(weaponEffect && weaponEffect.pierce)) {
+    blockedHit = true;
     e.blockFlash = 0.2;
     AudioSys.block();
     scorePopup('格挡！', e.pos.clone().setY(1.9), 'block');
@@ -3765,9 +4404,11 @@ function hitEnemy(e, dmg, dir, knock, heavy = false, fromSpray = false, weaponEf
   e.hp -= dmg;
   e.flash = 0.15;
   if (heavy) e.flash = 0.22;
-  if (knock > 0) e.knock.addScaledVector(dir, knock);
+  const knockScale = e.type === 'drunk' ? 1.28 : e.type === 'chief' ? 0.82 : e.type === 'boss' ? 0.5 : 1;
+  if (knock > 0) e.knock.addScaledVector(dir, knock * knockScale);
   // 受击侧倾 + 相机反推：让拳拳到肉的方向感更明确
   const side = dir.x * Math.cos(e.yaw) - dir.z * Math.sin(e.yaw);
+  e.hitSide = side < 0 ? -1 : 1;
   e.lean = clamp((e.lean || 0) - side * (heavy ? 0.32 : 0.18), -0.42, 0.42);
   kickCam(dir, heavy ? 0.085 : 0.045);
   if (e.def.boss) emitPapers(e.pos.clone().setY(1.5), 2);
@@ -3779,9 +4420,8 @@ function hitEnemy(e, dmg, dir, knock, heavy = false, fromSpray = false, weaponEf
   if (e.hp <= 0) {
     killEnemy(e, dir);
   } else {
-    e.state = 'stagger';
-    e.stateT = heavy ? 0.5 : 0.22;
-    if (heavy) e.stateT = 0.55;
+    e.state = blockedHit ? 'block' : 'stagger';
+    e.stateT = blockedHit ? 0.3 : heavy ? 0.55 : e.type === 'drunk' ? 0.34 : e.type === 'chief' ? 0.26 : e.type === 'boss' ? 0.16 : 0.22;
     e.chargeState = null;
     if (wasDown) {
       e.state = 'down';
@@ -3929,7 +4569,7 @@ function updateEnemies(dt) {
         e.walkPhase += dt * spd * 2.4;
         r.pose.rotation.x = lerp(r.pose.rotation.x, 0, 0.14);
         r.upper.rotation.x = lerp(r.upper.rotation.x, 0, 0.2);
-        animWalk(r, e.walkPhase, e.def.wobble ? 1.25 : 1);
+        animEnemyWalk(r, e.walkPhase, e.type, e.def.wobble ? 1.25 : 1, animWalk);
         if (dist < e.def.attackRange + 0.2 && e.cdT <= 0) {
           e.state = 'windup'; e.stateT = e.def.windup;
           AudioSys.blip(320, 0.16, 'square', 0.055, 140, soundPanAt(e.pos)); // 出手前的方向提示音
@@ -3946,18 +4586,33 @@ function updateEnemies(dt) {
       }
       case 'windup': {
         e.yaw = Math.atan2(dir.x, dir.z);
-        r.armR.rotation.x = lerp(r.armR.rotation.x, -2.05, 0.2);
-        r.elbowR.rotation.x = lerp(r.elbowR.rotation.x, -0.9, 0.2);
-        r.armL.rotation.x = lerp(r.armL.rotation.x, -0.55, 0.16);
-        r.elbowL.rotation.x = lerp(r.elbowL.rotation.x, -0.58, 0.16);
-        r.upper.rotation.y = lerp(r.upper.rotation.y, 0.3, 0.18);
-        r.upper.rotation.x = lerp(r.upper.rotation.x, 0.08, 0.16);
-        r.legR.rotation.x = lerp(r.legR.rotation.x, -0.16, 0.16);
+        const windup = e.type === 'drunk'
+          ? { armR: -1.55, elbowR: -1.18, armL: -0.28, elbowL: -0.42, yaw: 0.18, upperX: 0.16, leg: -0.08 }
+          : e.type === 'chief'
+            ? { armR: -2.28, elbowR: -0.72, armL: -0.72, elbowL: -0.52, yaw: 0.2, upperX: 0.02, leg: -0.2 }
+            : e.type === 'boss'
+              ? { armR: -1.75, elbowR: -0.82, armL: -1.12, elbowL: -0.68, yaw: 0.36, upperX: 0.16, leg: -0.26 }
+              : { armR: -2.05, elbowR: -0.9, armL: -0.55, elbowL: -0.58, yaw: 0.3, upperX: 0.08, leg: -0.16 };
+        r.armR.rotation.x = lerp(r.armR.rotation.x, windup.armR, 0.2);
+        r.elbowR.rotation.x = lerp(r.elbowR.rotation.x, windup.elbowR, 0.2);
+        r.armL.rotation.x = lerp(r.armL.rotation.x, windup.armL, 0.16);
+        r.elbowL.rotation.x = lerp(r.elbowL.rotation.x, windup.elbowL, 0.16);
+        r.upper.rotation.y = lerp(r.upper.rotation.y, windup.yaw, 0.18);
+        r.upper.rotation.x = lerp(r.upper.rotation.x, windup.upperX, 0.16);
+        r.legR.rotation.x = lerp(r.legR.rotation.x, windup.leg, 0.16);
         if (e.stateT <= 0) {
           e.state = 'strike'; e.stateT = 0.18;
-          r.armR.rotation.x = 0.9;
-          r.elbowR.rotation.x = -0.25;
-          r.upper.rotation.y = -0.4;
+          const strike = e.type === 'drunk'
+            ? { armR: 0.42, elbowR: -0.72, yaw: -0.18, upperX: 0.22 }
+            : e.type === 'chief'
+              ? { armR: 0.72, elbowR: -0.18, yaw: -0.28, upperX: 0.04 }
+              : e.type === 'boss'
+                ? { armR: 0.55, elbowR: -0.38, yaw: -0.55, upperX: 0.28 }
+                : { armR: 0.9, elbowR: -0.25, yaw: -0.4, upperX: 0.08 };
+          r.armR.rotation.x = strike.armR;
+          r.elbowR.rotation.x = strike.elbowR;
+          r.upper.rotation.y = strike.yaw;
+          r.upper.rotation.x = strike.upperX;
           const d2 = player.pos.clone().sub(e.pos); d2.y = 0;
           if (d2.length() < e.def.attackRange + 0.5 && Math.abs(angleDiff(e.yaw, Math.atan2(d2.x, d2.z))) < 0.9) {
             hurtPlayer(e.def.dmg, d2.normalize(), soundPanAt(e.pos));
@@ -3975,9 +4630,12 @@ function updateEnemies(dt) {
         break;
       }
       case 'stagger': {
-        r.armR.rotation.x = lerp(r.armR.rotation.x, -0.6, 0.3);
-        r.armL.rotation.x = lerp(r.armL.rotation.x, -0.5, 0.3);
-        r.upper.rotation.x = lerp(r.upper.rotation.x, -0.18, 0.3);
+        animateEnemyStagger(r, e.type, e.hitSide || 1, game.time);
+        if (e.stateT <= 0) { e.state = 'walk'; r.upper.rotation.x = 0; }
+        break;
+      }
+      case 'block': {
+        animateEnemyBlock(r, game.time);
         if (e.stateT <= 0) { e.state = 'walk'; r.upper.rotation.x = 0; }
         break;
       }
@@ -4021,7 +4679,7 @@ function updateEnemies(dt) {
       case 'charge': {
         e.pos.addScaledVector(e.chargeDir, 10.5 * dt);
         e.walkPhase += dt * 14;
-        animWalk(r, e.walkPhase, 1.3);
+        animEnemyWalk(r, e.walkPhase, e.type, 1.3, animWalk);
         r.upper.rotation.x = 0.3;
         const d2 = player.pos.clone().sub(e.pos); d2.y = 0;
         if (d2.length() < e.radius + 0.6) {
@@ -4038,6 +4696,11 @@ function updateEnemies(dt) {
         if (e.stateT <= 0) { e.state = 'walk'; e.chargeCd = rand(5.5, 7.5); }
         break;
       }
+    }
+
+    if (r.modelActions) {
+      const motion = e.state === 'walk' ? 'Walk' : e.state === 'charge' ? 'Run' : null;
+      setNurseMotion(r, motion);
     }
 
     // 敌人间分离
@@ -4118,9 +4781,37 @@ function taskSpawnPoint() {
 }
 
 const taskMgr = {
-  idx: -1, phase: 'idle',   // idle / goto / interact / fight / rest
-  progress: 0, spawnQueue: [], spawnT: 0, restT: 0,
+  idx: -1, phase: 'idle',   // idle / goto / interact / fight / rest / choice
+  progress: 0, spawnQueue: [], spawnT: 0, restT: 0, nextTask: null, completed: new Set(),
 };
+
+function taskNextOptions(index) {
+  return nextTaskIndices(TASKS, index, taskMgr.completed);
+}
+
+function openTaskRouteChoice(options) {
+  storyChoiceOpen = true;
+  taskChoiceOptions = options;
+  choiceDef = null;
+  taskMgr.phase = 'choice';
+  game.state = 'choice';
+  if (!choiceUI.root) buildChoiceUI();
+  choiceUI.title.textContent = '先处理哪项工作？';
+  choiceUI.body.textContent = '两件事都要完成。根据病区情况，选择现在先处理的一件。';
+  choiceUI.list.innerHTML = '';
+  options.forEach((index, i) => {
+    const task = TASKS[index];
+    const btn = document.createElement('button');
+    btn.className = 'scBtn';
+    btn.innerHTML = `<span class="scKey">${i + 1}</span><span class="scLabel"></span>`;
+    btn.querySelector('.scLabel').textContent = `${task.icon} ${task.title} · ${task.act || '处理突发事件'}`;
+    btn.onclick = () => chooseStoryOption(i);
+    choiceUI.list.appendChild(btn);
+  });
+  choiceUI.root.classList.add('show');
+  if (!isTouch) document.exitPointerLock && document.exitPointerLock();
+  AudioSys.ding(620);
+}
 
 function taskTarget() {
   const t = TASKS[taskMgr.idx];
@@ -4133,13 +4824,15 @@ function taskTarget() {
 }
 
 function startTask(i) {
+  if (i == null || !TASKS[i]) return;
   taskMgr.idx = i;
   taskMgr.phase = 'story';
   taskMgr.progress = 0;
   taskMgr.spawnQueue = [];
+  taskMgr.nextTask = null;
   const t = TASKS[i];
   const isBoss = t.type === 'combat' && t.boss;
-  showBanner(`任务 ${i + 1}/${TASKS.length}`, `${t.icon} ${t.title}`, 2100);
+  showBanner(`任务 ${taskMgr.completed.size + 1}/${TASKS.length}`, `${t.icon} ${t.title}`, 2100);
   if (isBoss) { setEmergencyLights(true); AudioSys.alarmStart(); AudioSys.roar(); }
   showStory(t.pre, () => {
     if (t.type === 'combat') {
@@ -4154,17 +4847,23 @@ function startTask(i) {
 }
 
 function completeTask() {
-  const t = TASKS[taskMgr.idx];
+  const completedIndex = taskMgr.idx;
+  const t = TASKS[completedIndex];
+  if (!t || taskMgr.completed.has(completedIndex)) return;
+  taskMgr.completed.add(completedIndex);
   if (t.type === 'interact') game.score += t.score;
   if (t.type === 'combat' && t.boss) { setEmergencyLights(false); AudioSys.alarmStop(); }
   player.hp = Math.min(player.maxHp, player.hp + 22);
   AudioSys.ding(760);
   const go = () => {
-    if (taskMgr.idx >= TASKS.length - 1) victory();
+    const options = taskNextOptions(completedIndex);
+    if (!options.length) victory();
+    else if (options.length > 1) openTaskRouteChoice(options);
     else {
       taskMgr.phase = 'rest';
       taskMgr.restT = 1.6;
-      showBanner('任务完成！', '生命 +22 · 继续下一项护理', 1800);
+      taskMgr.nextTask = options[0];
+      showBanner('任务完成！', `生命 +22 · 下一项：${TASKS[options[0]].title}`, 1800);
     }
   };
   if (t.post && t.post.length) showStory(t.post, go); else go();
@@ -4202,7 +4901,7 @@ function updateTasks(dt) {
     }
     case 'rest':
       taskMgr.restT -= dt;
-      if (taskMgr.restT <= 0) startTask(taskMgr.idx + 1);
+      if (taskMgr.restT <= 0) startTask(taskMgr.nextTask);
       break;
   }
 }
@@ -4226,7 +4925,7 @@ function updateTaskHUD() {
     return;
   }
   TH.icon.textContent = t.icon || '📋';
-  TH.title.textContent = `${taskMgr.idx + 1}/${TASKS.length} · ${t.title}`;
+  TH.title.textContent = `${taskMgr.completed.size + 1}/${TASKS.length} · ${t.title}`;
   const isTouchAct = isTouch && touchInput.act;
 
   if (taskMgr.phase === 'interact' && t.type === 'interact') {
@@ -4444,7 +5143,11 @@ function resetGame() {
     e.label && e.label.remove();
   }
   enemies.length = 0;
-  for (const npc of ambientNpcs) { scene.remove(npc.rig.root); npc.label.remove(); }
+  for (const npc of ambientNpcs) {
+    scene.remove(npc.rig.root); npc.label.remove();
+    npc.rig.modelMixer?.stopAllAction();
+    nurseModelRigs.delete(npc.rig);
+  }
   ambientNpcs.length = 0;
   pushables.reset();
   syncPushableMeshes();
@@ -4477,11 +5180,13 @@ function resetGame() {
   updateCamera.smoothLook = undefined;
   player.rig.extinguisher.visible = false;
   player.rig.root.rotation.x = 0;
+  setNurseMotion(player.rig, 'Idle');
   camKick.set(0, 0, 0);
   game.score = 0; game.time = 0; game.hitStop = 0; game.fovKick = 0;
   sandboxIncidentT = 0;
   Object.assign(eventMgr, createEventManager());
   taskMgr.idx = -1; taskMgr.phase = 'idle'; taskMgr.progress = 0; taskMgr.spawnQueue = [];
+  taskMgr.nextTask = null; taskMgr.completed.clear(); taskChoiceOptions = null;
   lastKillTime = -10;
   ui.rageHint.classList.remove('show');
   updateItemControls(); updateGearHUD();
@@ -4539,7 +5244,7 @@ function showResult(win, crosses, comboBonus) {
   const rows = `
     <div class="statRow"><span>最终得分</span><b>${game.score}</b></div>
     <div class="statRow"><span>最高连击</span><b>× ${player.maxCombo}${comboBonus ? '（+200）' : ''}</b></div>
-    <div class="statRow"><span>完成护理任务</span><b>${win ? TASKS.length : Math.max(0, taskMgr.idx)} / ${TASKS.length}</b></div>
+    <div class="statRow"><span>完成护理任务</span><b>${taskMgr.completed.size} / ${TASKS.length}</b></div>
     <div class="statRow"><span>累计救治红十字</span><b>✚ ${crosses}</b></div>`;
   ui.overlay.innerHTML = `
     <div class="panel">
@@ -4658,6 +5363,8 @@ function loop() {
 
   const cur = parseFloat(ui.vignette.style.opacity || 0);
   if (cur > 0) ui.vignette.style.opacity = Math.max(0, cur - rawDt * 1.4);
+
+  for (const rig of nurseModelRigs) rig.modelMixer.update(rawDt);
 
   renderer.render(scene, camera);
 }

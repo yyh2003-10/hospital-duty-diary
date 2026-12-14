@@ -284,6 +284,10 @@ export function isEventEligible(runtime, def, ctx = {}) {
   if (def.region && def.region.length) {
     if (!ctx.region || !def.region.includes(ctx.region)) return false;
   }
+  if (def.actors && def.actors.length) {
+    const present = (ctx.actors || []).map(actor => actor.identity || actor.role || '');
+    if (!def.actors.some(identity => present.includes(identity))) return false;
+  }
   if ((runtime.cooldowns[def.id] || -Infinity) > now) return false;
   const max = def.maxTriggers != null ? def.maxTriggers : 1;
   if (triggersUsed(runtime, def.id) >= max) return false;
