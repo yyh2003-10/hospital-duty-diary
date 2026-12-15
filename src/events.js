@@ -160,7 +160,10 @@ export function updateEvents(mgr, t, dt, hooks) {
     if (mgr.autoT <= 0) {
       mgr.autoT = hooks.autoInterval ? hooks.autoInterval() : 26;
       const ids = Object.keys(EVENT_DEFS);
-      const defId = ids[Math.floor(Math.random() * ids.length)];
+      // D1：班次权重（如号贩子日 touting 更容易被抽中）；无 pick 钩子时均匀随机保持旧行为
+      let defId;
+      if (hooks.pickId) defId = hooks.pickId(ids);
+      else defId = ids[Math.floor(Math.random() * ids.length)];
       triggerEvent(mgr, defId, t, hooks);
     }
   }

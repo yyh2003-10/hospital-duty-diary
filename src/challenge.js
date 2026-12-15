@@ -13,6 +13,11 @@ export const CHALLENGE_DEFS = [
     time: 50, reward: 650, rage: 40, spawnGap: 1.0,
     pool: ['chief', 'scammer', 'scammer', 'family'],
   },
+  {
+    id: 'toutingSweep', title: '号贩子大清查', desc: '45 秒内击退 5 名号贩子与纠缠者',
+    time: 45, reward: 600, rage: 40, spawnGap: 0.9,
+    pool: ['scammer', 'scammer', 'family', 'scammer', 'scammer'],
+  },
 ];
 
 export function createChallenge() {
@@ -27,10 +32,19 @@ export function nextChallengeDef(ch) {
   return CHALLENGE_DEFS[(ch.turn || 0) % CHALLENGE_DEFS.length];
 }
 
-export function startChallenge(ch, def) {
+// 号贩子大清查池：touting_day 班次时号贩子更多（纯函数，返回词表副本）
+export function challengePoolFor(def, shiftId) {
+  if (!def) return [];
+  if (def.id === 'toutingSweep' && shiftId === 'touting_day') {
+    return ['scammer', 'scammer', 'scammer', 'family', 'scammer', 'scammer'];
+  }
+  return def.pool.slice();
+}
+
+export function startChallenge(ch, def, pool) {
   if (!ch || ch.active || !def) return false;
   ch.active = true;
-  ch.def = def;
+  ch.def = pool ? { ...def, pool: pool.slice() } : def;
   ch.timeLeft = def.time;
   ch.killed = 0;
   ch.spawned = 0;

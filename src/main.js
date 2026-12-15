@@ -12,12 +12,13 @@ import { identityForRole } from './npc_profiles.js';
 import { createStoryRuntime, noteSharedEvent, selectEvent, startEvent, resolveChoice, availableChoices, effectSummary, storySummary } from './story_event_graph.js';
 import { animateEnemyWalk, animateEnemyStagger, animateEnemyBlock } from './enemy_motion.js';
 import { nextTaskOptions as nextTaskIndices } from './task_flow.js';
+import { shiftForWins, nextShiftInfo, eventWeights, pickWeightedId, pickFocusTask, titleForRun, runSummary, focusOutcome } from './shift.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { createPostFX, detectQualityTier } from './postfx.js';
 import { createAtmosphere, zoneTintColor } from './atmosphere.js';
 import { installTestHooks } from './testhooks.js';
 import { LOADOUT_IDS, isCarryable, maxChargesFor, refillTimeFor, pickSlot, cycleSlot } from './loadout.js';
-import { CHALLENGE_DEFS, createChallenge, nextChallengeDef, startChallenge, registerKill, updateChallenge } from './challenge.js';
+import { CHALLENGE_DEFS, createChallenge, nextChallengeDef, startChallenge, registerKill, updateChallenge , challengePoolFor} from './challenge.js';
 import { loadRecord, saveRecord, recordRun, recordChallenge, clearRecord, formatRecord, createEmptyRecord } from './save.js';
 import { nextMusicState, MUSIC_DEFS, ambientForZone } from './music.js';
 import { loadSettings, saveSettings, resolveQuality, touchScaleVar, QUALITY_OPTIONS, TOUCH_SCALES } from './settings.js';
@@ -5026,6 +5027,8 @@ function eventHooks() {
     pickSpot: eventPickSpot,
     pickDetail: eventPickDetail,
     autoSpawn: game.mode === 'sandbox' && game.state === 'playing',
+    autoInterval: () => taskMgr.shift ? 26 * (taskMgr.shift.eventIntervalMul || 1) * (0.77 + Math.random() * 0.54) : 26,
+    pickId: (ids) => pickWeightedId(ids, eventWeights(ids, taskMgr.shift), Math.random),
     onTrigger(ev) {
       if (ev.defId === 'powerFlicker') { setEmergencyLights(true); AudioSys.ding(300); }
       showBanner('病区突发 · ' + ev.title, ev.detail.desc, 2200);
@@ -5506,7 +5509,20 @@ function taskSpawnPoint() {
 const taskMgr = {
   idx: -1, phase: 'idle',   // idle / goto / interact / fight / rest / choice
   progress: 0, spawnQueue: [], spawnT: 0, restT: 0, nextTask: null, completed: new Set(),
+  // D1：本局轮换
+  shift: null, focusTaskId: null, focusDone: false,
 };
+let shiftFocusPool = [];
+function refreshShiftUI() {
+  // 开始界面显示当前轮换班次与上次称号（D1）
+  const el = $('shiftInfo');
+  if (!el) return;
+  const info = nextShiftInfo(record.wins || 0);
+  const last = record.lastTitle || '';
+  el.textContent = `本班：${info.current.label} · ${info.current.desc}` +
+    (info.next ? ` · 再胜 ${info.need} 局解锁「${info.next.label}」` : ' · 已解锁全部班次') +
+    (last ? ` · 上局称号：${last}` : '');
+}
 
 function taskNextOptions(index) {
   return nextTaskIndices(TASKS, index, taskMgr.completed);
@@ -5555,7 +5571,8 @@ function startTask(i) {
   taskMgr.nextTask = null;
   const t = TASKS[i];
   const isBoss = t.type === 'combat' && t.boss;
-  showBanner(`任务 ${taskMgr.completed.size + 1}/${TASKS.length}`, `${t.icon} ${t.title}`, 2100);
+  const isFocus = taskMgr.focusTaskId && t.id === taskMgr.focusTaskId;
+  showBanner(`任务 ${taskMgr.completed.size + 1}/${TASKS.length}${isFocus ? ' · ★本局重点' : ''}`, `${t.icon} ${t.title}`, 2100);
   if (isBoss) { setEmergencyLights(true); AudioSys.alarmStart(); AudioSys.roar(); }
   showStory(t.pre, () => {
     if (t.type === 'combat') {
@@ -5574,6 +5591,7 @@ function completeTask() {
   const t = TASKS[completedIndex];
   if (!t || taskMgr.completed.has(completedIndex)) return;
   taskMgr.completed.add(completedIndex);
+  if (taskMgr.focusTaskId && t.id === taskMgr.focusTaskId) taskMgr.focusDone = true;
   if (t.type === 'interact') game.score += t.score;
   if (t.type === 'combat' && t.boss) { setEmergencyLights(false); AudioSys.alarmStop(); }
   player.hp = Math.min(player.maxHp, player.hp + 22);
@@ -5653,7 +5671,8 @@ function tryStartChallenge() {
     return false;
   }
   const def = nextChallengeDef(challenge);
-  if (!startChallenge(challenge, def)) return false;
+  const poolIds = challengePoolFor(def, taskMgr.shift ? taskMgr.shift.id : 'normal');
+  if (!startChallenge(challenge, def, poolIds)) return false;
   showBanner('限时清场 · ' + def.title, def.desc + ' · 奖励 +' + def.reward + ' 分', 2200);
   AudioSys.ding(520);
   return true;
@@ -5698,7 +5717,8 @@ function updateTaskHUD() {
     return;
   }
   TH.icon.textContent = t.icon || '📋';
-  TH.title.textContent = `${taskMgr.completed.size + 1}/${TASKS.length} · ${t.title}`;
+  const isFocusTask = taskMgr.focusTaskId && t.id === taskMgr.focusTaskId;
+  TH.title.textContent = `${taskMgr.completed.size + 1}/${TASKS.length}${isFocusTask ? ' ★' : ''} · ${t.title}`;
   const isTouchAct = isTouch && touchInput.act;
 
   if (taskMgr.phase === 'interact' && t.type === 'interact') {
@@ -5933,6 +5953,13 @@ let record = loadRecord(saveStore);
 function refreshSaveRecord() {
   const el = $('saveRecord');
   if (el) el.textContent = formatRecord(record);
+  refreshShiftUI();
+}
+function focusTaskLine(summary, foc) {
+  if (!summary.focusTaskId) return '';
+  const t = TASKS.find(q => q.id === summary.focusTaskId);
+  const name = t ? t.title : summary.focusTaskId;
+  return ` · 重点「${name}」${summary.focusDone ? '完成 +150' : (foc && foc.delta < 0 ? `未完成 ${foc.delta}` : '未完成')}`;
 }
 let sandboxIncidentT = 0;
 const eventMgr = createEventManager();
@@ -5993,6 +6020,10 @@ function resetGame() {
   Object.assign(eventMgr, createEventManager());
   taskMgr.idx = -1; taskMgr.phase = 'idle'; taskMgr.progress = 0; taskMgr.spawnQueue = [];
   taskMgr.nextTask = null; taskMgr.completed.clear(); taskChoiceOptions = null;
+  taskMgr.shift = shiftForWins(record.wins || 0);
+  taskMgr.focusTaskId = pickFocusTask(TASKS.map(q => q.id), (record.wins || 0) + (record.runs || 0) + 1);
+  taskMgr.focusDone = false;
+  shiftFocusPool = TASKS.map(q => q.id);
   lastKillTime = -10;
   ui.rageHint.classList.remove('show');
   updateItemControls(); updateGearHUD();
@@ -6011,8 +6042,11 @@ function startGame(mode = 'story') {
   ui.overlay.style.display = 'none';
   if (isTouch) tryLockLandscape();
   else canvas.requestPointerLock && canvas.requestPointerLock();
-  if (mode === 'sandbox') showBanner('自由活动', '随时逛逛、交谈，或制造一点混乱', 3000);
-  else showStory(STORY.opening, () => startTask(0));
+  const shift = taskMgr.shift || shiftForWins(record.wins || 0);
+  const focusT = TASKS.find(q => q.id === taskMgr.focusTaskId);
+  const shiftLine = `【${shift.label}】${shift.desc}` + (focusT ? ` ★本局重点：${focusT.title}` : '');
+  if (mode === 'sandbox') showBanner('自由活动 · ' + shift.label, shiftLine, 3200);
+  else showStory(STORY.opening, () => { showBanner('本班轮换', shiftLine, 2400); startTask(0); });
 }
 
 /* 手机全屏并尝试锁定横屏 */
@@ -6047,14 +6081,31 @@ function defeat() {
 
 function showResult(win, crosses, comboBonus) {
   document.body.classList.remove('playing');
-  // B1：结算时写入本地最佳记录
-  record = recordRun(record, { score: game.score, combo: player.maxCombo, win });
+  const prevBestScore = record.bestScore; record = recordRun(record, { score: game.score, combo: player.maxCombo, win }); saveRecord(saveStore, record);
+  // D1：重点任务结算 + 本局称号
+  const summary = runSummary({
+    win, score: game.score, combo: player.maxCombo,
+    challenges: record.challenges || 0,
+    handled: (eventMgr.stats && (eventMgr.stats.handled || 0)) || 0,
+    crosses, tasks: taskMgr.completed.size,
+    shiftId: taskMgr.shift ? taskMgr.shift.id : 'normal',
+    focusTaskId: taskMgr.focusTaskId, focusDone: taskMgr.focusDone,
+  });
+  const foc = focusOutcome(summary, taskMgr.shift);
+  if (foc.delta) game.score = Math.max(0, game.score + foc.delta);
+  const title = titleForRun(summary);
+  summary.titleId = title.id; summary.titleLabel = title.label;
+  // 记录已在开头写入；此处补称号与重点调整后的最佳分并再存一次（不重复计局数）
+  record.lastTitle = title.label;
+  record.bestScore = Math.max(prevBestScore, game.score);
   saveRecord(saveStore, record);
   const rows = `
     <div class="statRow"><span>最终得分</span><b>${game.score}</b></div>
     <div class="statRow"><span>最佳记录</span><b>${record.bestScore} / 连击 ×${record.bestCombo} / 清场 ${record.challenges}</b></div>
     <div class="statRow"><span>最高连击</span><b>× ${player.maxCombo}${comboBonus ? '（+200）' : ''}</b></div>
     <div class="statRow"><span>完成护理任务</span><b>${taskMgr.completed.size} / ${TASKS.length}</b></div>
+    <div class="statRow"><span>本班</span><b>${taskMgr.shift ? taskMgr.shift.label : '普通班'}${focusTaskLine(summary, foc)}</b></div>
+    <div class="statRow"><span>本局称号</span><b>${title.label}</b></div>
     <div class="statRow"><span>累计救治红十字</span><b>✚ ${crosses}</b></div>`;
   ui.overlay.innerHTML = `
     <div class="panel">
@@ -6301,6 +6352,12 @@ if (new URLSearchParams(window.location.search).get('test') === '1') {
         music: AudioSys.musicSnapshot(),
         perf: { level: perf.level, degraded: perf.degraded, fps: perf.fps, pixelRatio: renderer.getPixelRatio() },
         settings: { quality: currentSettings.quality, touchScale: currentSettings.touchScale, appliedQuality: APPLIED_QUALITY, tier: QUALITY_TIER },
+        shiftRun: {
+          shiftId: taskMgr.shift ? taskMgr.shift.id : null,
+          focusTaskId: taskMgr.focusTaskId, focusDone: taskMgr.focusDone,
+          completed: [...taskMgr.completed].map(i => TASKS[i] && TASKS[i].id),
+          lastTitle: record.lastTitle || null,
+        },
         handMesh: player.equippedItem ? {
           id: player.equippedItem.def.id, carried: !!player.equippedItem.carried, shape: player.equippedItem.def.shape,
           visible: !!player.equippedItem.mesh.visible,
@@ -6338,10 +6395,18 @@ if (new URLSearchParams(window.location.search).get('test') === '1') {
     advanceChallenge(seconds) {
       for (let s = 0; s < seconds; s += 0.2) updateChallengeTick(0.2);
     },
+    clearTestEnemies() {
+      let n = 0;
+      for (const e of enemies) if (!e.dead) { e.dead = true; scene.remove(e.rig.root); e.label && e.label.remove(); n++; }
+      return n;
+    },
     setChallengeTime(seconds) {
       if (challenge.active && Number.isFinite(seconds)) challenge.timeLeft = Math.max(challenge.timeLeft, seconds);
     },
     setMusicMuted(m) { setMusicMuted(m); },
+    setRecordWins(w) { if (Number.isFinite(w)) { record = { ...record, wins: Math.max(0, Math.floor(w)) }; saveRecord(saveStore, record); refreshSaveRecord(); } },
+    forceShowResult(win) { showResult(!!win, game.crosses | 0, 0); },
+    applyShiftForTest() { taskMgr.shift = shiftForWins(record.wins || 0); taskMgr.focusTaskId = pickFocusTask(TASKS.map(q => q.id), (record.wins || 0) + (record.runs || 0) + 1); taskMgr.focusDone = false; },
     setPerfLevel(level) { applyPerfLevel(level); },
     setSetting(key, value) {
       if (key === 'quality') { currentSettings = { ...currentSettings, quality: value }; saveSettings(saveStore, currentSettings); refreshSettingsUI(); }
