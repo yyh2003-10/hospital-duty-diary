@@ -14,6 +14,7 @@ import { animateEnemyWalk, animateEnemyStagger, animateEnemyBlock } from './enem
 import { nextTaskOptions as nextTaskIndices } from './task_flow.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { createPostFX, detectQualityTier } from './postfx.js';
+import { createAtmosphere, zoneTintColor } from './atmosphere.js';
 
 /* ============================================================
  * 《熬过值班》 V2 —— 夜班护士生存动作游戏（Web 3D）
@@ -567,8 +568,9 @@ renderer.shadowMap.enabled = !LOW_SPEC;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0xdde4e0);
-scene.fog = new THREE.Fog(0xdde4e0, 20, 60);
+// 医院白天/值班基调：干净的青灰背景 + 淡雾，分区靠导视色、灯箱和柔和补光区分
+scene.background = new THREE.Color(0xcfd8d6);
+scene.fog = new THREE.Fog(0xcfd8d6, 26, 78);
 
 // 室内环境反射贴图（PMREM）：金属、玻璃和地面能反射环境高光
 try {
@@ -589,9 +591,9 @@ window.addEventListener('resize', () => {
 });
 
 /* 灯光 */
-const hemi = new THREE.HemisphereLight(0xffffff, 0x9aa39a, 0.62);
+const hemi = new THREE.HemisphereLight(0xf2f7ff, 0xbfc7c1, 0.78);
 scene.add(hemi);
-const dirLight = new THREE.DirectionalLight(0xfff6e8, 1.42);
+const dirLight = new THREE.DirectionalLight(0xfff6e8, 1.22);
 dirLight.castShadow = true;
 dirLight.shadow.mapSize.set(2048, 2048);
 dirLight.shadow.radius = 2.2;
@@ -1206,7 +1208,7 @@ function buildEnvironment() {
   for (const r of ROOMS) {
     const cx = (r.x0 + r.x1) / 2, cz = (r.z0 + r.z1) / 2;
     const w = r.x1 - r.x0, d = r.z1 - r.z0;
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(w, d), M(0xe4e8df, { map: TEX.floor, roughness: 0.55 }));
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(w, d), M(zoneTintColor(r.zoneId), { map: TEX.floor, roughness: 0.55 }));
     floor.rotation.x = -Math.PI / 2; floor.position.set(cx, 0.004, cz); floor.receiveShadow = true; world.add(floor);
     const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(w, d), ceilMat);
     ceiling.rotation.x = Math.PI / 2; ceiling.position.set(cx, WALL_H, cz); world.add(ceiling);
@@ -1607,6 +1609,9 @@ function buildEnvironment() {
 }
 
 buildEnvironment();
+
+// 场景氛围：分区导视色灯箱、地面导视带/污渍/拖地水迹、柔和补光、少量尘埃与淡雾
+const atmosphere = createAtmosphere({ world, camera, lightFixtures, quality: postfx ? postfx.tier : 'low' });
 
 const STATION = { cx: -7.6, cz: 2, r: 4.3, pad: 0.42 };
 
@@ -4795,14 +4800,15 @@ function nearestEnemy(maxDist) {
 function setEmergencyLights(on) {
   emergencyLight.intensity = on ? 55 : 0;
   corridorLight2.intensity = on ? 10 : 42;
-  hemi.intensity = on ? 0.4 : 0.62;
-  dirLight.intensity = on ? 0.5 : 1.35;
-  hemi.color.setHex(on ? 0xff9a8a : 0xffffff);
+  hemi.intensity = on ? 0.42 : 0.78;
+  dirLight.intensity = on ? 0.5 : 1.22;
+  hemi.color.setHex(on ? 0xff9a8a : 0xf2f7ff);
   dirLight.color.setHex(on ? 0xff8866 : 0xfff6e8);
-  scene.background.setHex(on ? 0x2a1512 : 0xdde4e0);
-  scene.fog.color.setHex(on ? 0x2a1512 : 0xdde4e0);
-  scene.fog.near = on ? 8 : 26;
-  scene.fog.far = on ? 48 : 84;
+  scene.background.setHex(on ? 0x2a1512 : 0xcfd8d6);
+  scene.fog.color.setHex(on ? 0x2a1512 : 0xcfd8d6);
+  scene.fog.near = on ? 10 : 26;
+  scene.fog.far = on ? 48 : 78;
+  if (atmosphere) atmosphere.setEmergency(on);
   for (const f of lightFixtures) {
     f.material = f.material.clone();
     f.material.emissive.setHex(on ? 0xff2211 : 0xfffbee);
@@ -5173,7 +5179,7 @@ function updatePerf(rawDt) {
       if (postfx) postfx.degrade();
       dirLight.castShadow = false;
       renderer.shadowMap.enabled = false;
-      hemi.intensity = 1.05;
+      hemi.intensity = 0.95;
       scene.traverse(o => { if (o.isMesh && o.material) o.material.needsUpdate = true; });
     }
     perf.frames = 0; perf.t = 0;
@@ -5414,6 +5420,7 @@ function loop() {
   if (cur > 0) ui.vignette.style.opacity = Math.max(0, cur - rawDt * 1.4);
 
   for (const rig of nurseModelRigs) rig.modelMixer.update(rawDt);
+  if (atmosphere) atmosphere.update(rawDt, camera);
 
   if (postfx) {
     // 受击红边 / 警报红氛围 / 怒气色散，由后处理调色管线统一叠加

@@ -49,5 +49,24 @@ ok('灯管自发光提升到泛光阈值', main.includes("emissive: 0xfffbee, em
 // 4. 不破坏现有功能：renderer.render 回退仍在
 ok('无 postfx 时回退基础渲染', /else \{\s*renderer\.render\(scene, camera\);\s*\}/.test(main));
 
+// 5. 阶段 A2：医院分区识别与场景细节（atmosphere.js）
+const atmo = read('src/atmosphere.js');
+for (const s of ['export function createAtmosphere(', 'export function zoneTintColor(', 'export const ZONE_PALETTE', 'export const ZONE_CSS'])
+  ok('atmosphere 包含 ' + s, atmo.includes(s));
+ok('分区色覆盖主要科室', ['outpatient', 'emergency', 'imaging', 'cafeteria', 'rehabilitation', 'inpatient', 'nursing_station'].every(k => atmo.includes(k + ':')));
+ok('分区补光控制在高端 4 盏 / 中端 2 盏', /const LIGHT_SPECS = \[[\s\S]*?\];/.test(atmo) && atmo.includes('extraLights ? LIGHT_SPECS : ['));
+ok('灯箱标识按房间自动生成（含分区配色）', atmo.includes('for (const r of ROOMS)') && atmo.includes('makeNeonTexture(label, css)') && atmo.includes('doorWall(r)'));
+ok('灯箱保持稳定（不做接触不良闪烁）', atmo.includes('broken: false'));
+ok('地面导视色带', atmo.includes('function addStripe(') && atmo.includes('wingColors'));
+ok('地面污渍与拖地水迹', atmo.includes('makeStainTexture') && atmo.includes('puddles') && atmo.includes('roughness: 0.12'));
+ok('尘埃与淡雾按画质档启用', atmo.includes('if (heavy) {') && atmo.includes('const COUNT = 80;') && atmo.includes('mistPlanes.push'));
+ok('房间天花板分区色灯板', atmo.includes('每个房间天花板分区色灯板'));
+ok('警报时分区灯/标识联动压暗', atmo.includes('function setEmergency(on)') && atmo.includes('emergencyMix'));
+ok('main 导入并创建 atmosphere', /import \{[^}]*createAtmosphere[^}]*zoneTintColor[^}]*\} from '\.\/atmosphere\.js'/.test(main) && main.includes('createAtmosphere({ world, camera, lightFixtures, quality: postfx ? postfx.tier : \'low\' })'));
+ok('房间地面按分区染色', main.includes('M(zoneTintColor(r.zoneId), { map: TEX.floor, roughness: 0.55 })'));
+ok('主循环更新氛围', main.includes('if (atmosphere) atmosphere.update(rawDt, camera)'));
+ok('警报灯光切换同步氛围', main.includes('if (atmosphere) atmosphere.setEmergency(on)'));
+ok('医院白天基调（非深夜都市）', main.includes('scene.background = new THREE.Color(0xcfd8d6)') && main.includes('new THREE.Fog(0xcfd8d6, 26, 78)') && !main.includes('0x0b1220'));
+
 console.log('\n==== ' + (fail === 0 ? '画面管线检查全部通过' : fail + ' 项失败') + ' ====');
 process.exit(fail === 0 ? 0 : 1);

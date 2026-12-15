@@ -147,7 +147,7 @@ export function createPostFX(renderer, scene, camera, options = {}) {
     try {
       aoPass = new GTAOPass(scene, camera, width, height);
       aoPass.output = GTAOPass.OUTPUT.Default;
-      aoPass.blendIntensity = 0.9;
+      aoPass.blendIntensity = 0.5;
       aoPass.updateGtaoMaterial({
         radius: 0.42,
         distanceExponent: 1.4,
