@@ -4557,6 +4557,7 @@ function storyActors() {
 const PUSHABLE_MARK = {
   cart: { label: '护理小推车', color: '#ffd75e', hint: '附近有护理小推车 · 按 F 抓住可快速推行', grabHint: '推车已绑定 · 移速 +32% · 撞击更狠' },
   therapy_unit: { label: '理疗仪', color: '#64d0e8', hint: '附近有理疗仪 · 按 F 抓住可借力推行', grabHint: '理疗仪已绑定 · 移速 +16% · 撞击最猛' },
+  screen: { label: '隔离屏风', color: '#9fe8c8', hint: '附近有隔离屏风 · 按 F 抓住可推过去挡路', grabHint: '屏风已绑定 · 移速 +20% · 躲在后面敌人难直线打到你' },
 };
 const GRAB_RANGE = 2.2;
 let lastPropRegion = '';
@@ -4895,15 +4896,39 @@ function buildTherapyMesh() {
   return g;
 }
 
+function buildScreenMesh() {
+  const g = new THREE.Group();
+  const frameM = M(0x9da9a6, { metalness: 0.6, roughness: 0.35 });
+  const clothM = M(0xbedbd6, { transparent: true, opacity: 0.85, roughness: 0.95, side: THREE.DoubleSide });
+  for (const px of [-0.55, 0, 0.55]) {
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.5, 0.03), clothM);
+    panel.position.set(px, 0.95, 0);
+    panel.rotation.y = px === 0 ? 0.06 : (px < 0 ? -0.18 : 0.18);
+    panel.castShadow = true;
+    g.add(panel);
+    box(0.54, 0.05, 0.06, frameM, px, 1.72, 0, g);
+    box(0.54, 0.05, 0.06, frameM, px, 0.18, 0, g);
+  }
+  for (const sx of [-0.72, 0.72]) {
+    box(0.06, 0.18, 0.3, frameM, sx, 0.09, 0, g);
+    const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.04, 10), M(0x2b3238, { roughness: 0.9 }));
+    wheel.rotation.z = Math.PI / 2;
+    wheel.position.set(sx, 0.06, 0.1);
+    g.add(wheel);
+  }
+  return g;
+}
+
 function initPushables() {
   const spawns = [
     ['cart', { x: -26, z: 29.5 }],
     ['cart', { x: -31, z: 3 }],
     ['therapy_unit', { x: -36, z: 29.5 }],
+    ['screen', { x: -30, z: 40 }],
   ];
   for (const [kind, at] of spawns) {
     const prop = pushables.spawn(kind, at);
-    const mesh = kind === 'cart' ? buildCartMesh() : buildTherapyMesh();
+    const mesh = kind === 'cart' ? buildCartMesh() : kind === 'screen' ? buildScreenMesh() : buildTherapyMesh();
     mesh.position.set(prop.pos.x, 0, prop.pos.z);
     mesh.rotation.y = prop.spawn.yaw;
     world.add(mesh);
@@ -6374,6 +6399,7 @@ if (new URLSearchParams(window.location.search).get('test') === '1') {
         },
         items: worldItems.map(it => ({ id: it.def.id, x: it.x, z: it.z, taken: it.taken, refillT: it.refillT })),
         props: pushables.list().map(p => ({ id: p.id, kind: p.kind, x: p.x, z: p.z, grabbed: !!pushables.grabbed && pushables.grabbed.id === p.id, rideSpeed: (pushables.props.find(q => q.id === p.id) || { def: {} }).def.rideSpeed || 1 })),
+        screenCover: (() => { const c = pushables.screenCoverFor(player.pos, 0.34); return c ? { propId: c.propId, dist: c.dist } : null; })(),
         loadout: carriedItems.map((it, i) => ({ slot: i + 1, id: it.def.id, name: it.def.name, carryable: isCarryable(it.def), charges: it.charges, maxCharges: it.maxCharges, refillT: it.refillT })),
         selectedSlot: selectedCarrySlot,
         music: AudioSys.musicSnapshot(),

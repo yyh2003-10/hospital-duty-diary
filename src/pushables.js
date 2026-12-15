@@ -1,4 +1,4 @@
-// 可推行设备（护理小推车 / 理疗仪）：纯逻辑模块，不依赖 THREE、DOM 或物理引擎。
+// 可推行设备（护理小推车 / 理疗仪 / 隔离屏风）：纯逻辑模块，不依赖 THREE、DOM 或物理引擎。
 // 坐标约定：与 src/config.js / main.js 一致，y 向上，地面为 xz 平面，单位米。
 // 设备用「圆形水平碰撞体」近似；尺寸 size = [宽, 高, 深]，radius 为水平半径。
 // 主循环负责：创建 Mesh、每帧 update(dt, player, npcs)、把发生的事件交给 NPC / 剧情模块。
@@ -68,6 +68,30 @@ export const PUSHABLE_KINDS = {
     rideSpeed: 1.16,
     ramDamage: 38,
     ramKnock: 5.4,
+  },
+  // E2 隔离屏风：折叠门板，推起来慢但能挡路；在它后面时敌人需要绕行（掩体判定见 isBehindScreen）
+  screen: {
+    id: 'screen',
+    label: '隔离屏风',
+    size: [1.7, 1.75, 0.12],
+    radius: 0.85,
+    hitRadius: 0.9,
+    boundsPad: 0.7,
+    mass: 45,
+    maxSpeed: 2.3,
+    accel: 6,
+    pushRatio: 0.85,
+    friction: 3.2,
+    stopSpeed: 0.1,
+    turnRate: 5,
+    bumpSpeed: 1.0,
+    bumpCooldown: 0.9,
+    bumpSlow: 0.75,
+    grabReach: 2.2,
+    rideSpeed: 1.2,
+    ramDamage: 20,
+    ramKnock: 3.2,
+    isScreen: true,
   },
 };
 
@@ -413,6 +437,18 @@ export function createPushableSystem(options = {}) {
   }
 
   // 给玩家碰撞循环用的圆形障碍快照（设备当动态障碍，玩家不能走进设备）
+  // E2：玩家是否在屏风的掩体半径内（主循环/敌人绕行判定用）
+  function screenCoverFor(pos, radius = 0.34) {
+    for (const prop of state.props) {
+      if (prop.removed || !prop.def.isScreen) continue;
+      const dx = pos.x - prop.pos.x, dz = pos.z - prop.pos.z;
+      const d = hyp(dx, dz);
+      const min = prop.def.radius + radius;
+      if (d < min * 2.2) return { propId: prop.id, dist: d, min };
+    }
+    return null;
+  }
+
   function playerBlockers() {
     return state.props.filter(p => !p.removed).map(p => ({
       x: p.pos.x, z: p.pos.z, radius: p.def.radius,
@@ -434,7 +470,7 @@ export function createPushableSystem(options = {}) {
 
   return {
     spawn, remove, reset, update, applyImpulse, grab, release,
-    playerBlockers, setColliders, list,
+    playerBlockers, screenCoverFor, setColliders, list,
     get props() { return state.props; },
     get grabbed() { return state.grabbed; },
     state,
