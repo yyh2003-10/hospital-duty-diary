@@ -283,3 +283,38 @@ body.touch #storyChoice .scHint { text-align: center; font-size: 11px; }
 #btnMute.muted { opacity:.65; }
 #btnChallenge { display:none; position:absolute; top:52px; right:12px; z-index:20; pointer-events:auto; cursor:pointer; border:1px solid rgba(255,215,94,.65); background:rgba(80,50,5,.75); color:#ffe08a; border-radius:16px; padding:9px 14px; font-size:14px; font-weight:bold; text-shadow:0 1px 3px #000; }
 body.touch.playing #btnChallenge { display:block; }
+
+/* B3：暂停按钮 + 设置行 + 触屏按钮缩放 + 小屏开始界面不挤占 */
+#btnPause { position:absolute; top:12px; left:12px; z-index:20; pointer-events:auto; cursor:pointer; border:1px solid rgba(255,255,255,.35); background:rgba(8,12,10,.6); color:#fff; border-radius:16px; padding:7px 12px; font-size:13px; font-weight:bold; text-shadow:0 1px 3px #000; }
+body.touch.playing #btnPause, body.touch.paused #btnPause { display:block; }
+body.touch.paused #btnPause { z-index:70; }
+body:not(.touch) #btnPause { display:none; }
+.setRow { display:flex; align-items:center; justify-content:center; gap:10px; margin-top:10px; font-size:13px; color:#dfe8e2; flex-wrap:wrap; }
+.setLabel { color:#9bc8c8; letter-spacing:2px; font-weight:bold; }
+.setOpts { display:inline-flex; gap:6px; flex-wrap:wrap; justify-content:center; }
+.setOpt { pointer-events:auto; cursor:pointer; border:1px solid rgba(255,255,255,.3); background:rgba(255,255,255,.08); color:#dfe8e2; border-radius:12px; padding:5px 12px; font-size:13px; font-weight:bold; }
+.setOpt.on { background:#ffd75e; color:#2a2000; border-color:#ffd75e; }
+body.touch .setRow { margin-top:8px; }
+
+/* 触屏按钮缩放：用 CSS 变量整体放大/缩小动作键与摇杆 */
+:root { --touch-scale: 1; }
+body.touch #joyZone { width:calc(164px * var(--touch-scale)); height:calc(164px * var(--touch-scale)); }
+body.touch #joyKnob { width:calc(58px * var(--touch-scale)); height:calc(58px * var(--touch-scale)); margin:calc(-29px * var(--touch-scale)) 0 0 calc(-29px * var(--touch-scale)); }
+body.touch #btnAtk { width:calc(84px * var(--touch-scale)); height:calc(84px * var(--touch-scale)); font-size:calc(34px * var(--touch-scale)); }
+body.touch #btnDodge { width:calc(64px * var(--touch-scale)); height:calc(64px * var(--touch-scale)); font-size:calc(24px * var(--touch-scale)); }
+body.touch #btnInteract { width:calc(76px * var(--touch-scale)); height:calc(76px * var(--touch-scale)); font-size:calc(28px * var(--touch-scale)); }
+body.touch #btnSpray { width:calc(56px * var(--touch-scale)); height:calc(56px * var(--touch-scale)); font-size:calc(22px * var(--touch-scale)); }
+
+/* 小屏/矮屏开始界面：压紧间距，记录行与设置行不挤占按钮 */
+@media (max-width: 760px) {
+  .panel { max-height: 96dvh; }
+  .saveRow { gap:8px; }
+  .saveRecord { font-size:12px; }
+  .saveClear { font-size:12px; padding:6px 12px; }
+}
+@media (max-height: 460px) {
+  .saveRow { margin-top:8px; }
+  .setRow { margin-top:6px; font-size:12px; }
+  .setOpt { padding:3px 10px; font-size:12px; }
+  .assetCredit { display:none; }
+}

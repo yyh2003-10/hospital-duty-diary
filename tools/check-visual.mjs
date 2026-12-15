@@ -32,7 +32,7 @@ ok('mood 平滑更新', postfx.includes('function setMood(') && postfx.includes(
 
 // 2. main.js 接线
 ok('main 导入 postfx 模块', /import \{[^}]*createPostFX[^}]*detectQualityTier[^}]*\} from '\.\/postfx\.js'/.test(main));
-ok('main 创建后处理管线', main.includes("const QUALITY_TIER = QUALITY_PARAM || detectQualityTier(renderer, LOW_SPEC, isTouch);") && main.includes("postfx = QUALITY_TIER === 'low' ? null : createPostFX(renderer, scene, camera, { quality: QUALITY_TIER });"));
+ok('main 创建后处理管线', main.includes("const QUALITY_TIER = QUALITY_PARAM || resolveQuality(savedSettings.quality, detectQualityTier(renderer, LOW_SPEC, isTouch));") && main.includes("postfx = QUALITY_TIER === 'low' ? null : createPostFX(renderer, scene, camera, { quality: QUALITY_TIER });"));
 ok('低画质档直接渲染、跳过后期（降低延迟）', main.includes("postfx = QUALITY_TIER === 'low' ? null : createPostFX(renderer, scene, camera, { quality: QUALITY_TIER })"));
 ok('低画质档跳过环境反射（省性能）', main.includes("if (QUALITY_TIER !== 'low') {") && main.includes('scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture'));
 ok('支持 ?quality= 手动指定画质', main.includes("get('quality')"));

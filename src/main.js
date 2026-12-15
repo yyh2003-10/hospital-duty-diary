@@ -20,6 +20,7 @@ import { LOADOUT_IDS, isCarryable, maxChargesFor, refillTimeFor, pickSlot, cycle
 import { CHALLENGE_DEFS, createChallenge, nextChallengeDef, startChallenge, registerKill, updateChallenge } from './challenge.js';
 import { loadRecord, saveRecord, recordRun, recordChallenge, clearRecord, formatRecord, createEmptyRecord } from './save.js';
 import { nextMusicState, MUSIC_DEFS, ambientForZone } from './music.js';
+import { loadSettings, saveSettings, resolveQuality, touchScaleVar, QUALITY_OPTIONS, TOUCH_SCALES } from './settings.js';
 
 /* ============================================================
  * 《熬过值班》 V2 —— 夜班护士生存动作游戏（Web 3D）
@@ -683,6 +684,9 @@ const isTouch = FORCE_TOUCH || ('ontouchstart' in window) || navigator.maxTouchP
 if (isTouch) document.body.classList.add('touch');
 const LOW_SPEC = new URLSearchParams(location.search).has('low'); // ?low 低配测试模式
 const QUALITY_PARAM = new URLSearchParams(location.search).get('quality'); // ?quality=high|medium|low 手动指定画质档
+// B3：开始界面保存的画质设置（?quality 优先级最高，便于测试）
+const savedSettings = loadSettings((() => { try { return window.localStorage; } catch (e) { return null; } })());
+const APPLIED_QUALITY = QUALITY_PARAM || resolveQuality(savedSettings.quality, null);
 const canvas = document.getElementById('gl');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: !LOW_SPEC });
 renderer.setPixelRatio(LOW_SPEC ? 0.55 : Math.min(window.devicePixelRatio, isTouch ? 1.5 : 2));
@@ -693,7 +697,7 @@ renderer.toneMappingExposure = 1.06;
 renderer.shadowMap.enabled = !LOW_SPEC;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 // 画质档：low / medium / high（低档跳过环境反射与后处理，保住帧率与操作响应）
-const QUALITY_TIER = QUALITY_PARAM || detectQualityTier(renderer, LOW_SPEC, isTouch);
+const QUALITY_TIER = QUALITY_PARAM || resolveQuality(savedSettings.quality, detectQualityTier(renderer, LOW_SPEC, isTouch));
 
 const scene = new THREE.Scene();
 // 医院白天/值班基调：干净的青灰背景 + 淡雾，分区靠导视色、灯箱和柔和补光区分
@@ -3676,6 +3680,9 @@ function setupTouchUI() {
   if (chBtn) chBtn.addEventListener('click', () => { if (game.state === 'playing' && game.mode === 'sandbox') tryStartChallenge(); });
   const muteBtn = $('btnMute');
   if (muteBtn) muteBtn.addEventListener('click', () => { AudioSys.init(); setMusicMuted(!AudioSys.muted); });
+  // B3：触屏暂停按钮（桌面用 P 键）
+  const pauseBtn = $('btnPause');
+  if (pauseBtn) pauseBtn.addEventListener('click', () => { if (game.state === 'playing' || game.state === 'paused') togglePause(); });
 
   // 一个情境动作键处理物品、交谈、护理和自由活动突发。
   const actionBtn = $('btnInteract');
@@ -5786,25 +5793,45 @@ function updateCamera(dt) {
   }
 }
 
-/* 自动画质降级：帧率过低时关闭实时阴影 */
-const perf = { frames: 0, t: 0, degraded: false };
+/* B3 自动画质降级：3 秒窗口测帧率，分两级降。
+ * 1 级（<30fps）：关后处理特效 + 降像素比到 1 + 关阴影（先省最贵的两样）。
+ * 2 级（仍 <22fps）：再关环境反射并压低像素比到 0.75。降级只在窗口结束时判定。
+ * 切后台暂停计时（visibilitychange 时重置窗口），避免回来第一帧误降。 */
+const perf = { frames: 0, t: 0, level: 0, degraded: false, fps: 0 };
+let _perfPixelRatio = renderer.getPixelRatio();
+function applyPerfLevel(level) {
+  perf.level = level;
+  perf.degraded = level > 0;
+  if (level >= 1) {
+    if (postfx) postfx.degrade();
+    dirLight.castShadow = false;
+    renderer.shadowMap.enabled = false;
+    hemi.intensity = 0.95;
+    renderer.setPixelRatio(Math.min(_perfPixelRatio, 1));
+    if (postfx) postfx.setSize(window.innerWidth, window.innerHeight);
+    scene.traverse(o => { if (o.isMesh && o.material) o.material.needsUpdate = true; });
+  }
+  if (level >= 2) {
+    scene.environment = null;
+    renderer.setPixelRatio(0.75);
+    if (postfx) postfx.setSize(window.innerWidth, window.innerHeight);
+  }
+}
 function updatePerf(rawDt) {
-  if (perf.degraded) return;
+  if (perf.level >= 2) return;
   perf.frames++;
   perf.t += rawDt;
   if (perf.t >= 3) {
     const fps = perf.frames / perf.t;
-    if (fps < 30) {
-      perf.degraded = true;
-      if (postfx) postfx.degrade();
-      dirLight.castShadow = false;
-      renderer.shadowMap.enabled = false;
-      hemi.intensity = 0.95;
-      scene.traverse(o => { if (o.isMesh && o.material) o.material.needsUpdate = true; });
-    }
+    perf.fps = Math.round(fps);
+    if (perf.level === 0 && fps < 30) applyPerfLevel(1);
+    else if (perf.level === 1 && fps < 22) applyPerfLevel(2);
     perf.frames = 0; perf.t = 0;
   }
 }
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { perf.frames = 0; perf.t = 0; }
+});
 
 /* ---------------- 游戏状态 ---------------- */
 const game = { state: 'menu', mode: 'story', score: 0, time: 0, hitStop: 0, result: null, fovKick: 0, crosses: 0, challengeWon: false };
@@ -5951,13 +5978,21 @@ function showResult(win, crosses, comboBonus) {
 function togglePause() {
   if (game.state === 'playing') {
     game.state = 'paused';
+    document.body.classList.remove('playing');
+    document.body.classList.add('paused');
     musicPaused = true;
     AudioSys.setMusicState(musicPaused ? 'off' : AudioSys.musicState);
+    const pb = document.getElementById('btnPause');
+    if (pb) pb.textContent = '▶ 继续';
     showBanner('已暂停', '按 P 或点击画面继续', 999999);
     document.exitPointerLock && document.exitPointerLock();
   } else if (game.state === 'paused') {
     game.state = 'playing';
+    document.body.classList.remove('paused');
+    document.body.classList.add('playing');
     musicPaused = false;
+    const pb = document.getElementById('btnPause');
+    if (pb) pb.textContent = '⏸ 暂停';
     ui.banner.classList.remove('show');
     canvas.requestPointerLock && canvas.requestPointerLock();
   }
@@ -6094,8 +6129,36 @@ function setupStoryUI() {
   $('dlgSkip').addEventListener('touchstart', e => { e.preventDefault(); e.stopPropagation(); if (story.active) endStory(); }, { passive: false });
 }
 
+let currentSettings = savedSettings;
+function applyTouchScale(scale) {
+  document.documentElement.style.setProperty('--touch-scale', touchScaleVar(scale));
+}
+function refreshSettingsUI() {
+  const qHost = $('setQuality'), tHost = $('setTouchScale');
+  if (qHost) {
+    qHost.innerHTML = '';
+    for (const o of QUALITY_OPTIONS) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'setOpt' + (currentSettings.quality === o.id ? ' on' : '');
+      b.textContent = o.label;
+      b.onclick = (e) => { e.stopPropagation(); currentSettings = { ...currentSettings, quality: o.id }; saveSettings(saveStore, currentSettings); refreshSettingsUI(); };
+      qHost.appendChild(b);
+    }
+  }
+  if (tHost) {
+    tHost.innerHTML = '';
+    for (const o of TOUCH_SCALES) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'setOpt' + (Math.abs(currentSettings.touchScale - o.id) < 0.001 ? ' on' : '');
+      b.textContent = o.label;
+      b.onclick = (e) => { e.stopPropagation(); currentSettings = { ...currentSettings, touchScale: o.id }; saveSettings(saveStore, currentSettings); applyTouchScale(o.id); refreshSettingsUI(); };
+      tHost.appendChild(b);
+    }
+  }
+}
 function setupStartScreen() {
-  // 按设备显示对应操作说明
+  applyTouchScale(currentSettings.touchScale);
+  refreshSettingsUI();
   const dCtrl = $('ctrlsDesktop'), tCtrl = $('ctrlsTouch');
   if (dCtrl && tCtrl) {
     dCtrl.style.display = isTouch ? 'none' : 'grid';
@@ -6139,6 +6202,8 @@ if (new URLSearchParams(window.location.search).get('test') === '1') {
         loadout: carriedItems.map((it, i) => ({ slot: i + 1, id: it.def.id, name: it.def.name, carryable: isCarryable(it.def), charges: it.charges, maxCharges: it.maxCharges, refillT: it.refillT })),
         selectedSlot: selectedCarrySlot,
         music: AudioSys.musicSnapshot(),
+        perf: { level: perf.level, degraded: perf.degraded, fps: perf.fps, pixelRatio: renderer.getPixelRatio() },
+        settings: { quality: currentSettings.quality, touchScale: currentSettings.touchScale, appliedQuality: APPLIED_QUALITY, tier: QUALITY_TIER },
         handMesh: player.equippedItem ? {
           id: player.equippedItem.def.id, carried: !!player.equippedItem.carried, shape: player.equippedItem.def.shape,
           visible: !!player.equippedItem.mesh.visible,
@@ -6171,6 +6236,11 @@ if (new URLSearchParams(window.location.search).get('test') === '1') {
       if (challenge.active && Number.isFinite(seconds)) challenge.timeLeft = Math.max(challenge.timeLeft, seconds);
     },
     setMusicMuted(m) { setMusicMuted(m); },
+    setPerfLevel(level) { applyPerfLevel(level); },
+    setSetting(key, value) {
+      if (key === 'quality') { currentSettings = { ...currentSettings, quality: value }; saveSettings(saveStore, currentSettings); refreshSettingsUI(); }
+      else if (key === 'touchScale') { currentSettings = { ...currentSettings, touchScale: Number(value) }; saveSettings(saveStore, currentSettings); applyTouchScale(Number(value)); refreshSettingsUI(); }
+    },
     setPlayer(x, z, yaw) {
       player.pos.set(x, 0, z);
       if (Number.isFinite(yaw)) { player.yaw = yaw; camYaw = yaw; }
