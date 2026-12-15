@@ -174,9 +174,13 @@ try {
     }
     ok('挑战刷出敌人', labels > 0, 'labels=' + labels);
 
-    await page.waitForTimeout(2600);
-    const sub2 = await page.textContent('#taskSub') || '';
-    const sub3 = await page.textContent('#taskSub') || '';
+    // 软件渲染下帧率很低，轮询等待倒计时文本变化（最多 20 秒）
+    let sub3 = sub1;
+    for (let i = 0; i < 50; i++) {
+      await page.waitForTimeout(400);
+      sub3 = await page.textContent('#taskSub') || '';
+      if (sub1.length > 0 && sub3 !== sub1) break;
+    }
     ok('倒计时在走', sub1.length > 0 && sub1 !== sub3, sub1 + ' -> ' + sub3);
 
     // 既有核心流程在新玩法开启时仍可用：移动 / 攻击 / 闪避
