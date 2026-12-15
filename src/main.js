@@ -811,6 +811,10 @@ function dropEquippedItem() {
 }
 
 function pickupNearbyItem() {
+  if (pushables.grabbed) {
+    showBark({ name: '提示' }, `正抓着${pushables.grabbed.label}，先按 ${isTouch ? '情境键' : 'F'} 松开再拾取物品。`);
+    return false;
+  }
   const item = tryPickupItem(player.pos.x, player.pos.z, 1.8);
   if (!item) {
     showBark({ name: '提示' }, player.equippedItem ? '附近没有可替换的物品。' : '靠近场景物品后再拾取。');
@@ -1051,19 +1055,25 @@ function updateItemControls() {
   const action = $('btnInteract');
   if (!action || !player.rig) return;
   const held = player.equippedItem;
+  const grabbed = pushables.grabbed;
   const nearby = !held && nearestPickupable(player.pos.x, player.pos.z, 1.8);
-  action.classList.toggle('ready', !!held || !!nearby);
-  action.querySelector('.em').textContent = held ? '🎒' : nearby ? '✋' : '💬';
+  const grabNear = !held && !nearby && (!!grabbed || !!nearestGrabbableProp(player.pos.x, player.pos.z));
+  action.classList.toggle('ready', !!held || !!nearby || !!grabNear);
+  action.querySelector('.em').textContent = held ? '🎒' : nearby ? '✋' : grabNear ? '🛒' : '💬';
   action.querySelector('.lbl').textContent = held
     ? ({ heal: '用药', stun: '压制', throw: '投掷', special: '技能', energy: '提神' })[held.def.effect.kind]
-    : nearby ? '拾取' : '互动';
+    : nearby ? '拾取' : grabbed ? '松开' : grabNear ? '抓住' : '互动';
 }
 
 function updateGearHUD() {
   const el = $('gearHud');
   if (!el) return;
   const item = player.equippedItem;
-  if (!item) {
+  const grabbed = pushables.grabbed;
+  if (!item && grabbed) {
+    const pct = Math.round(((grabbed.def.rideSpeed || 1) - 1) * 100);
+    el.textContent = `🛒 正在推 ${grabbed.label} · 移速 +${pct}% · ${isTouch ? '情境键' : 'F'} 松开 · 撞人更狠`;
+  } else if (!item) {
     el.textContent = isTouch ? '靠近物品后点 ✋ 拾取' : '靠近场景物品按 G 拾取';
   } else {
     const swing = item.def.swing;
@@ -3347,6 +3357,7 @@ function setupTouchUI() {
     if (!cancelled && !actionHeld && !incidentTriggered && game.state === 'playing') {
       if (actionMode === 'item') useEquippedItem();
       else if (actionMode === 'pickup') pickupNearbyItem();
+      else if (actionMode === 'grab') toggleGrabProp();
       else interactNearby();
     }
     actionHeld = false; incidentTriggered = false;
@@ -3357,8 +3368,9 @@ function setupTouchUI() {
     actionPressed = true; actionHeld = false; incidentTriggered = false;
     const heldItem = !!player.equippedItem;
     const nearbyItem = !heldItem && !!nearestPickupable(player.pos.x, player.pos.z, 1.8);
+    const nearGrab = !heldItem && !nearbyItem && (!!pushables.grabbed || !!nearestGrabbableProp(player.pos.x, player.pos.z));
     const atCareTarget = careTargetNearby();
-    actionMode = atCareTarget ? 'care' : heldItem ? 'item' : nearbyItem ? 'pickup' : 'interact';
+    actionMode = atCareTarget ? 'care' : heldItem ? 'item' : nearbyItem ? 'pickup' : nearGrab ? 'grab' : 'interact';
     actionBtn.classList.add('pressed');
     if (actionMode === 'care') {
       actionTimer = setTimeout(() => {
@@ -3403,7 +3415,8 @@ function updateTouchButtons() {
     && Math.hypot(player.pos.x - task.target.x, player.pos.z - task.target.z) <= 2.6;
   const held = player.equippedItem;
   const nearby = !held && nearestPickupable(player.pos.x, player.pos.z, 1.8);
-  action.classList.toggle('ready', atCareTarget || !!held || !!nearby);
+  const grabNear = !held && !nearby && (!!pushables.grabbed || !!nearestGrabbableProp(player.pos.x, player.pos.z));
+  action.classList.toggle('ready', atCareTarget || !!held || !!nearby || !!grabNear);
   const dodge = $('btnDodge');
   if (dodge) {
     const canDodge = player.dodgeCd <= 0 && player.dodgeT <= 0 && player.stamina >= DODGE_COST && player.state !== 'spray' && player.stunT <= 0;
@@ -3418,6 +3431,12 @@ function updateTouchButtons() {
   } else if (nearby) {
     action.querySelector('.em').textContent = '✋';
     action.querySelector('.lbl').textContent = '拾取';
+  } else if (pushables.grabbed) {
+    action.querySelector('.em').textContent = '🛒';
+    action.querySelector('.lbl').textContent = '松开';
+  } else if (grabNear) {
+    action.querySelector('.em').textContent = '🛒';
+    action.querySelector('.lbl').textContent = '抓住';
   } else {
     action.querySelector('.em').textContent = '💬';
     action.querySelector('.lbl').textContent = '互动';
@@ -3603,16 +3622,18 @@ function equippedSwing() {
 function doPlayerHit(step) {
   const f = playerForward();
   const w = equippedSwing();
+  const dirtyGrab = pushables.grabbed && !pushables.grabbed.removed ? pushables.grabbed : null;
   const heavy = step === 2;
   const rageSmash = heavy && !w && player.rage >= 100;
-  const range = (w ? w.range : 2.35) + (rageSmash ? 0.35 : 0);
+  const range = (w ? w.range : 2.35) + (rageSmash ? 0.35 : 0) + (dirtyGrab ? dirtyGrab.def.hitRadius + 0.55 : 0);
   const arc = w ? w.arc : (rageSmash ? 1.4 : 1.15);
   const kind = (w || heavy) ? 'metal' : 'fist';
   // 连击越高伤害越高，鼓励不断手
   const comboScale = 1 + Math.min(0.4, Math.max(0, player.combo - 1) * 0.04);
   const baseDmg = w ? w.damage * (heavy ? 1.25 : 1) : STEP_DMG[step];
-  const dmg = Math.round((rageSmash ? 52 : baseDmg) * comboScale);
-  const knock = (w ? w.knockback : STEP_KNOCK[step]) * (rageSmash ? 1.15 : 1);
+  const ramMul = dirtyGrab ? dirtyGrab.def.ramDamage / 22 : 1;
+  const dmg = Math.round((rageSmash ? 52 : baseDmg) * comboScale * ramMul);
+  const knock = (w ? w.knockback : STEP_KNOCK[step]) * (rageSmash ? 1.15 : 1) + (dirtyGrab ? dirtyGrab.def.ramKnock * 0.45 : 0);
   let hitAny = false;
   let soundTarget = null;
   for (const e of enemies) {
@@ -3625,7 +3646,7 @@ function doPlayerHit(step) {
     if (ang > arc) continue;
     hitAny = true;
     if (!soundTarget) soundTarget = e;
-    hitEnemy(e, dmg, f, knock, heavy, false, w ? Object.assign({}, w, { shape: (player.equippedItem && player.equippedItem.def.shape) || null }) : null);
+    hitEnemy(e, dmg, f, knock, heavy || !!dirtyGrab, false, w ? Object.assign({}, w, { shape: (player.equippedItem && player.equippedItem.def.shape) || null }) : null);
     if (w) applyWeaponOnHit(e, w, f);
   }
   for (const npc of ambientNpcs) {
@@ -3639,7 +3660,7 @@ function doPlayerHit(step) {
   }
   // 近战也能把设备撞开：推车/理疗仪留下位移反馈，但不凭空增加伤害。
   for (const prop of pushables.props) {
-    if (prop.removed) continue;
+    if (prop.removed || prop === dirtyGrab) continue; // 手里抓着的设备不被拳风推走
     const d = new THREE.Vector3(prop.pos.x - player.pos.x, 0, prop.pos.z - player.pos.z);
     const dist = d.length();
     if (dist > range + prop.def.radius || Math.abs(angleDiff(player.yaw, Math.atan2(d.x, d.z))) > arc) continue;
@@ -3807,6 +3828,8 @@ function updatePlayer(dt) {
 
   let speed = wantRun ? 6.6 : 4.3;
   if (p.energyT > 0) speed *= 1.15; // 咖啡提神：短暂加速
+  const heldProp = pushables.grabbed && !pushables.grabbed.removed ? pushables.grabbed : null;
+  if (heldProp) speed *= heldProp.def.rideSpeed || 1; // 抓住推车/理疗仪：像车一样带着跑，更快
   if (p.state === 'dodge') speed = 0; // 闪避位移由闪避分支单独驱动
   if (p.state === 'attack') speed *= (p.attackHitDone ? 0.45 : 0.3);
   if (p.state === 'spray') speed *= 0.4;
@@ -3927,6 +3950,15 @@ function nearestAmbientNPC(maxDist = 3.2) {
 
 function interactNearby() {
   const ev = eventAt(eventMgr, player.pos, 4.5);
+  if (pushables.grabbed) {
+    releaseGrabProp();
+    return;
+  }
+  const nearProp = nearestGrabbableProp(player.pos.x, player.pos.z);
+  if (nearProp && !(ev && EVENT_DEFS[ev.defId].combat)) {
+    tryGrabProp(nearProp);
+    return;
+  }
   if (ev && EVENT_DEFS[ev.defId].combat) {
     if (pacifyEvent(eventMgr, ev, game.time, eventHooks())) {
       showBanner('安抚成功', ev.detail.name + ' 被劝住了', 2000);
@@ -4075,10 +4107,18 @@ function updateAmbientLabels() {
   const ev = eventAt(eventMgr, player.pos, 4.5);
   const item = game.state === 'playing' && nearestPickupable(player.pos.x, player.pos.z, 1.8);
   const nearProp = game.state === 'playing' ? nearestPushableTo(player.pos.x, player.pos.z) : null;
+  const grabbedProp = game.state === 'playing' ? pushables.grabbed : null;
+  const grabTarget = game.state === 'playing' && !grabbedProp ? nearestGrabbableProp(player.pos.x, player.pos.z) : null;
   const talkKey = isTouch ? '💬' : 'F';
   const pickupKey = isTouch ? '✋' : 'G';
   if (item) {
     ui.contextHint.innerHTML = `<b>${pickupKey}</b> 拾取 ${item.def.name}`;
+    ui.contextHint.classList.add('show');
+  } else if (grabbedProp) {
+    ui.contextHint.innerHTML = `<b>${talkKey}</b> 松开 ${grabbedProp.label}（绑定随行 · 撞击更强）`;
+    ui.contextHint.classList.add('show');
+  } else if (grabTarget && !(ev && EVENT_DEFS[ev.defId].combat)) {
+    ui.contextHint.innerHTML = `<b>${talkKey}</b> 抓住 ${grabTarget.label}（移速提升 · 撞击更强）`;
     ui.contextHint.classList.add('show');
   } else if (ev && EVENT_DEFS[ev.defId].combat && game.state === 'playing') {
     ui.contextHint.innerHTML = `<b>${talkKey}</b> 安抚 ${ev.detail.name}（${ev.title}）`;
@@ -4137,9 +4177,10 @@ function storyActors() {
 
 // 可推设备在界面上的标记：名字、坐标点颜色与进入区域时的提示语
 const PUSHABLE_MARK = {
-  cart: { label: '护理小推车', color: '#ffd75e', hint: '附近有护理小推车 · 顶着它走就能推开' },
-  therapy_unit: { label: '理疗仪', color: '#64d0e8', hint: '附近有理疗仪 · 顶着它走就能推开' },
+  cart: { label: '护理小推车', color: '#ffd75e', hint: '附近有护理小推车 · 按 F 抓住可快速推行', grabHint: '推车已绑定 · 移速 +32% · 撞击更狠' },
+  therapy_unit: { label: '理疗仪', color: '#64d0e8', hint: '附近有理疗仪 · 按 F 抓住可借力推行', grabHint: '理疗仪已绑定 · 移速 +16% · 撞击最猛' },
 };
+const GRAB_RANGE = 2.2;
 let lastPropRegion = '';
 let lastBumpFxT = 0;
 
@@ -4166,6 +4207,45 @@ function nearestPushableTo(x, z) {
   if (!best) return '';
   const mark = PUSHABLE_MARK[best.kind] || {};
   return `${mark.hint || (best.label + ' · 顶着走就能推开')}`;
+}
+
+// 抓住/松开：抓住后设备像车一样绑在玩家身前（逻辑在 pushables.grab），移速与撞人力度大幅提升
+function nearestGrabbableProp(x, z, maxDist = GRAB_RANGE) {
+  let best = null, bd = maxDist;
+  for (const p of pushables.props) {
+    if (p.removed) continue;
+    const d = Math.hypot(p.pos.x - x, p.pos.z - z);
+    if (d < bd) { bd = d; best = p; }
+  }
+  return best;
+}
+function tryGrabProp(prop) {
+  if (!prop || player.state !== 'normal' || player.stunT > 0) return false;
+  if (player.equippedItem) {
+    showBark({ name: '提示' }, '手里拿着物品，先按 X 丢下再抓设备。');
+    return false;
+  }
+  if (!pushables.grab(prop)) return false;
+  const mark = PUSHABLE_MARK[prop.kind] || {};
+  centerPopup(`抓住${prop.label}！`, 'gold', 1100);
+  showBark({ name: prop.label }, `${mark.grabHint || '已绑定跟随'} · 再按 ${isTouch ? '情境键' : 'F'} 松开`);
+  AudioSys.pickup();
+  updateItemControls(); updateGearHUD(); updateTouchButtons();
+  return true;
+}
+function releaseGrabProp(quiet = false) {
+  const prop = pushables.release();
+  if (!prop) return false;
+  if (!quiet) {
+    showBark({ name: prop.label }, '已松开设备');
+    AudioSys.ding(520);
+  }
+  updateItemControls(); updateGearHUD(); updateTouchButtons();
+  return true;
+}
+function toggleGrabProp() {
+  if (pushables.grabbed) return releaseGrabProp();
+  return tryGrabProp(nearestGrabbableProp(player.pos.x, player.pos.z));
 }
 
 // 进入新区域时提醒：区内的可推设备（走廊切换或首次进入才提示）
@@ -4406,30 +4486,42 @@ function handlePushableEvent(ev) {
     return;
   }
   if (ev.type !== 'prop.bumpedNpc') return;
+  // 抓住设备时的撞击：像车撞人一样，伤害、击退、震动都更强
+  const grabbedProp = pushables.grabbed && pushables.grabbed.id === ev.propId ? pushables.grabbed : null;
+  const ramDef = grabbedProp ? grabbedProp.def : null;
   const npc = ambientNpcs.find(n => (n.id || n.name) === ev.npcId);
   if (npc) {
     feedReactionEvent(npc.reaction, ev);
-    npc.pos.x += ev.dir.x * 0.25;
-    npc.pos.z += ev.dir.z * 0.25;
+    const pushDist = grabbedProp ? 0.65 : 0.25;
+    npc.pos.x += ev.dir.x * pushDist;
+    npc.pos.z += ev.dir.z * pushDist;
     const [tx, tz] = trimAt(npc.pos.x, npc.pos.z, 0.55);
     npc.pos.set(tx, 0, tz);
     AudioSys.hurt(soundPanAt(npc.pos));
+    if (ramDef) {
+      const dir = new THREE.Vector3(ev.dir.x, 0, ev.dir.z);
+      hitAmbientNPC(npc, dir, Math.round(ramDef.ramDamage * 0.55), ramDef.ramKnock);
+      centerPopup(`撞飞 ${npc.name}！`, 'crit', 1000);
+    }
   } else {
     const enemy = enemies.find(e => e.id === ev.npcId && !e.dead);
     if (enemy) {
       const dir = new THREE.Vector3(ev.dir.x, 0, ev.dir.z);
-      hitEnemy(enemy, Math.round(10 + (ev.strength || 0) * 16), dir, 2 + (ev.strength || 0) * 2, false, false);
-      AudioSys.hit(0.8 + (ev.strength || 0) * 0.5, 'metal', soundPanAt(enemy.pos));
+      const strength = ev.strength || 0;
+      const dmg = ramDef ? Math.round(ramDef.ramDamage * (0.75 + strength * 0.5)) : Math.round(10 + strength * 16);
+      const knock = ramDef ? ramDef.ramKnock * (0.6 + strength * 0.5) : 2 + strength * 2;
+      hitEnemy(enemy, dmg, dir, knock, !!ramDef, false);
+      AudioSys.hit(0.8 + strength * 0.5, 'metal', soundPanAt(enemy.pos));
     }
   }
   // 撞到人给玩家一个直接反馈：轻震屏幕 + 撞击声 + 浮字；只在力度足够时给，避免连蹭刷屏
   const strength = ev.strength ?? 0;
   if (strength >= 0.35 && game.time - lastBumpFxT > 0.4) {
     lastBumpFxT = game.time;
-    shake(0.25 + strength * 0.55);
-    AudioSys.hit(0.7 + strength * 0.8, 'metal', soundPanAt(npc ? npc.pos : player.pos));
+    shake(0.25 + strength * 0.55 + (grabbedProp ? 0.35 : 0));
+    AudioSys.hit(0.7 + strength * 0.8 + (grabbedProp ? 0.4 : 0), 'metal', soundPanAt(npc ? npc.pos : player.pos));
     const who = npc ? npc.name : '路人';
-    centerPopup(strength > 0.65 ? `撞到 ${who}！` : `碰到 ${who}`, strength > 0.65 ? 'crit' : 'small', 900);
+    centerPopup(grabbedProp ? `撞飞 ${who}！` : (strength > 0.65 ? `撞到 ${who}！` : `碰到 ${who}`), (strength > 0.65 || grabbedProp) ? 'crit' : 'small', 900);
     ui.vignette.style.opacity = Math.max(parseFloat(ui.vignette.style.opacity || 0), 0.18 + strength * 0.22);
   }
   noteSharedEvent(storyRt, ev, game.time);
@@ -5657,8 +5749,8 @@ function setupStartScreen() {
   }
   const tip = $('ctrlTip');
   if (tip) tip.innerHTML = isTouch
-    ? '横屏游玩 · 左侧摇杆移动，推至外圈奔跑 · 右侧滑动转视角 · 情境键点按互动或拾取/使用，护理时按住，持物长按丢下'
-    : '自由活动：WASD 移动 · F 交谈 · T 突发事件 · C 限时清场 · G 拾取 / Q 使用 / X 丢下';
+    ? '横屏游玩 · 左侧摇杆移动，推至外圈奔跑 · 右侧滑动转视角 · 情境键点按互动、拾取/使用或抓住推车/理疗仪，护理时按住，持物长按丢下'
+    : '自由活动：WASD 移动 · F 交谈 / 抓住推车·理疗仪 · T 突发事件 · C 限时清场 · G 拾取 / Q 使用 / X 丢下';
   // B1：开始界面显示本地最佳记录，并可一键清除
   const clearBtn = $('btnClearSave');
   if (clearBtn) clearBtn.onclick = (e) => {
@@ -5689,7 +5781,14 @@ if (new URLSearchParams(window.location.search).get('test') === '1') {
           killed: challenge.killed, spawned: challenge.spawned, timeLeft: challenge.timeLeft, result: challenge.result,
         },
         items: worldItems.map(it => ({ id: it.def.id, x: it.x, z: it.z, taken: it.taken, refillT: it.refillT })),
+        props: pushables.list().map(p => ({ id: p.id, kind: p.kind, x: p.x, z: p.z, grabbed: !!pushables.grabbed && pushables.grabbed.id === p.id, rideSpeed: (pushables.props.find(q => q.id === p.id) || { def: {} }).def.rideSpeed || 1 })),
       };
+    },
+    spawnEnemyNear(type, dist = 2.4) {
+      const def = ENEMY_DEFS[type];
+      if (!def || game.state !== 'playing') return null;
+      const p = player.pos.clone().addScaledVector(playerForward(), dist);
+      return spawnEnemy(type, p).id;
     },
     triggerSandboxEvent(id) {
       if (game.state !== 'playing' || game.mode !== 'sandbox' || !EVENT_DEFS[id]) return false;

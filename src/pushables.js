@@ -39,6 +39,11 @@ export const PUSHABLE_KINDS = {
     bumpSpeed: 1.1,
     bumpCooldown: 0.8,
     bumpSlow: 0.6,
+    // 抓住后像车一样绑定：移速更快、撞击伤害与击退更强
+    grabReach: 2.0,
+    rideSpeed: 1.32,
+    ramDamage: 26,
+    ramKnock: 4.2,
   },
   // 笨重理疗仪：启动慢、极速低、松手很快停住；转向迟滞，撞人力度更大。
   therapy_unit: {
@@ -58,6 +63,11 @@ export const PUSHABLE_KINDS = {
     bumpSpeed: 0.8,
     bumpCooldown: 1,
     bumpSlow: 0.82,
+    // 重车：提速少一些，但撞击破坏力最强
+    grabReach: 2.1,
+    rideSpeed: 1.16,
+    ramDamage: 38,
+    ramKnock: 5.4,
   },
 };
 
@@ -101,6 +111,7 @@ export function createPushableSystem(options = {}) {
     nextId: 1,
     time: 0,
     playerRadius: options.playerRadius || DEFAULT_PLAYER_RADIUS,
+    grabbed: null,
   };
   const lastPlayer = { x: 0, z: 0, valid: false };
 
@@ -153,8 +164,28 @@ export function createPushableSystem(options = {}) {
     const prop = typeof propOrId === 'string' ? byId(propOrId) : propOrId;
     if (!prop) return false;
     prop.removed = true;
+    if (state.grabbed === prop) state.grabbed = null;
     state.props = state.props.filter(p => p !== prop);
     return true;
+  }
+
+  // 抓住设备：之后每帧固定在玩家身前，随玩家移动/转向（类似上车）
+  function grab(propOrId) {
+    const prop = typeof propOrId === 'string' ? byId(propOrId) : propOrId;
+    if (!prop || prop.removed || !state.props.includes(prop)) return false;
+    state.grabbed = prop;
+    prop.grabbed = true;
+    return true;
+  }
+
+  // 松开设备：保留当前位置与残余速度
+  function release() {
+    const prop = state.grabbed;
+    if (!prop) return null;
+    state.grabbed = null;
+    prop.grabbed = false;
+    prop.pushed = false;
+    return prop;
   }
 
   function byId(id) {
@@ -168,9 +199,11 @@ export function createPushableSystem(options = {}) {
       prop.vel.x = 0; prop.vel.z = 0;
       prop.yaw = prop.spawn.yaw;
       prop.pushed = false;
+      prop.grabbed = false;
       prop.bumpCd.clear();
       prop.blockCd = 0;
     }
+    state.grabbed = null;
     lastPlayer.valid = false;
   }
 
@@ -318,8 +351,27 @@ export function createPushableSystem(options = {}) {
 
     const npcList = npcs || (getNpcs ? getNpcs() : null);
 
+    const grabbed = state.grabbed;
     for (const prop of state.props) {
       prop.pushed = false;
+      // 被抓住的设备与玩家绑定：移到玩家身前，速度/朝向跟随玩家
+      if (prop === grabbed && player && player.pos) {
+        const off = prop.def.radius + (player.radius || state.playerRadius) + 0.05;
+        const fx = Math.sin(player.yaw || 0), fz = Math.cos(player.yaw || 0);
+        const gx = player.pos.x + fx * off, gz = player.pos.z + fz * off;
+        if (canStand(prop, gx, gz)) { prop.pos.x = gx; prop.pos.z = gz; }
+        else {
+          if (canStand(prop, gx, prop.pos.z)) prop.pos.x = gx;
+          if (canStand(prop, prop.pos.x, gz)) prop.pos.z = gz;
+        }
+        prop.vel.x = pvx;
+        prop.vel.z = pvz;
+        prop.yaw = player.yaw || 0;
+        prop.pushed = true;
+        bumpNpcs(prop, npcList);
+        tickCooldowns(prop, dt);
+        continue;
+      }
       if (player && player.pos) pushFromPlayer(prop, player, pvx, pvz, dt);
 
       if (!prop.pushed) {
@@ -381,9 +433,10 @@ export function createPushableSystem(options = {}) {
   }
 
   return {
-    spawn, remove, reset, update, applyImpulse,
+    spawn, remove, reset, update, applyImpulse, grab, release,
     playerBlockers, setColliders, list,
     get props() { return state.props; },
+    get grabbed() { return state.grabbed; },
     state,
   };
 }
