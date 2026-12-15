@@ -24,10 +24,29 @@ export function animateEnemyWalk(rig, phase, type, amp, animateBaseWalk) {
     rig.root.position.y = lerp(rig.root.position.y, rig.baseY + Math.abs(Math.sin(phase)) * 0.035 * amp, 0.16);
     return;
   }
+  if (type === 'scammer') {
+    // E1：号贩子小步快挪：步幅小、频率由相位承担，身体前倾贴低，肩膀左右晃（揽客的凑近感）
+    animateBaseWalk(rig, phase, amp * 0.72, 0.55);
+    rig.upper.rotation.x = lerp(rig.upper.rotation.x, 0.16, 0.18);
+    rig.upper.rotation.z = lerp(rig.upper.rotation.z, Math.sin(phase) * 0.09, 0.18);
+    rig.root.position.y = lerp(rig.root.position.y, rig.baseY + Math.abs(Math.sin(phase * 1.6)) * 0.02 * amp, 0.18);
+    return;
+  }
   animateBaseWalk(rig, phase, amp, 1);
 }
 
 export function animateEnemyStagger(rig, type, side, time) {
+  if (type === 'scammer') {
+    // E1：号贩子受轻击是顺势滑步后撤（与 evasive 位移配合），重击才站不稳
+    rig.upper.rotation.x = lerp(rig.upper.rotation.x, -0.2, 0.24);
+    rig.upper.rotation.z = lerp(rig.upper.rotation.z, side * 0.12, 0.2);
+    rig.armR.rotation.x = lerp(rig.armR.rotation.x, -0.75, 0.28);
+    rig.armL.rotation.x = lerp(rig.armL.rotation.x, -0.7, 0.26);
+    rig.elbowR.rotation.x = lerp(rig.elbowR.rotation.x, -0.95, 0.22);
+    rig.elbowL.rotation.x = lerp(rig.elbowL.rotation.x, -0.9, 0.22);
+    rig.root.position.y = lerp(rig.root.position.y, rig.baseY - 0.05, 0.2);
+    return;
+  }
   if (type === 'drunk') {
     const wobble = Math.sin(time * 13) * 0.18;
     rig.armR.rotation.x = lerp(rig.armR.rotation.x, -0.34 + wobble, 0.26);

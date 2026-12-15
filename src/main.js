@@ -2443,6 +2443,15 @@ function makeHair(headG, style, hairColor) {
     tie.rotation.x = Math.PI / 2 - 0.18;
     headG.add(tie);
     H.pony = ponyPivot;
+  } else if (style === 'cap') { // 号贩子鸭舌帽：短发顶 + 帽檐（E1）
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(0.17, 14, 10, 0, TAU, 0, Math.PI * 0.55), hm);
+    dome.position.set(0, 0.02, -0.01);
+    dome.castShadow = true;
+    headG.add(dome);
+    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.012, 16, 1, false, -Math.PI * 0.35, Math.PI * 0.7), hm);
+    brim.position.set(0, 0.085, 0.1);
+    brim.rotation.x = 0.22;
+    headG.add(brim);
   } else if (style === 'bob') { // 护士黑色齐肩发+发髻
     const dome = new THREE.Mesh(new THREE.SphereGeometry(0.172, 14, 12, 0, TAU, 0, Math.PI * 0.62), hm);
     dome.position.set(0, 0.015, -0.015);
@@ -2550,7 +2559,7 @@ function buildCharacter(role) {
   const female = isNurse || (isFamilyBrawler ? !!appearance.female : role === 'family' && Math.random() < 0.45);
 
   /* ---- 腿（髋-膝-脚） ---- */
-  const pantsC = isPlayerNurse ? 0xf4f5f1 : role === 'nurse' ? 0xf5f6f2 : role === 'chief' ? 0x2c3038 : role === 'boss' || isSecurity ? 0x33383f : isFamilyBrawler ? [0x33383f, 0x4a4438, 0x393d40][familyVariant] : isOrderly ? 0x35434b : [0x3a4046, 0x4a4438, 0x2f3a44, 0x50524a][randInt(0, 3)];
+  const pantsC = isPlayerNurse ? 0xf4f5f1 : role === 'nurse' ? 0xf5f6f2 : role === 'chief' ? 0x2c3038 : role === 'boss' || isSecurity ? 0x33383f : role === 'scammer' ? 0x2e4a3e : isFamilyBrawler ? [0x33383f, 0x4a4438, 0x393d40][familyVariant] : isOrderly ? 0x35434b : [0x3a4046, 0x4a4438, 0x2f3a44, 0x50524a][randInt(0, 3)];
   const shoeC = isNurse ? 0xf8f8f5 : isFamilyBrawler ? 0x29282a : [0x2c2c30, 0x4a3a2c, 0x333a40][randInt(0, 2)];
   for (const side of [-1, 1]) {
     const hip = new THREE.Group();
@@ -2788,6 +2797,7 @@ function buildCharacter(role) {
     if (role === 'chief') jacketC = 0xf2f2ec;
     else if (role === 'boss') jacketC = 0xf5f3ea;
     else if (role === 'drunk') jacketC = 0x5c8a4e;
+    else if (role === 'scammer') jacketC = 0xb8532f;
     else if (isFamilyBrawler) jacketC = [0x74604d, 0x526a78, 0x7b5148][familyVariant];
     else if (isOrderly) jacketC = 0x6caaa5;
     else if (isSecurity) jacketC = 0x2d4e63;
@@ -2885,7 +2895,7 @@ function buildCharacter(role) {
   }
 
   /* ---- 手臂（肩-肘-手） ---- */
-  const sleeveC = isPlayerNurse ? 0xf3f5f1 : isFamilyBrawler ? [0x665340, 0x465c68, 0x6b443d][familyVariant] : role === 'nurse' ? 0xf5f6f2 : role === 'chief' || role === 'boss' ? 0xf2f2ec : role === 'drunk' ? 0x5c8a4e : isOrderly ? 0x4f918d : isSecurity ? 0x2d4e63 : null;
+  const sleeveC = isPlayerNurse ? 0xf3f5f1 : isFamilyBrawler ? [0x665340, 0x465c68, 0x6b443d][familyVariant] : role === 'nurse' ? 0xf5f6f2 : role === 'chief' || role === 'boss' ? 0xf2f2ec : role === 'drunk' ? 0x5c8a4e : role === 'scammer' ? 0xb8532f : isOrderly ? 0x4f918d : isSecurity ? 0x2d4e63 : null;
   for (const side of [-1, 1]) {
     const shoulder = new THREE.Group();
     shoulder.position.set(side * (isPlayerNurse ? 0.20 : role === 'boss' ? 0.3 : 0.245), isPlayerNurse ? 0.37 : 0.46, 0);
@@ -3006,6 +3016,7 @@ function buildCharacter(role) {
   else if (role === 'chief') hairStyle = 'combover';
   else if (role === 'boss') hairStyle = 'thinning';
   else if (role === 'drunk') hairStyle = 'messy';
+  else if (role === 'scammer') hairStyle = 'cap';
   else if (female) hairStyle = 'bunLady';
   else hairStyle = ['short', 'baldFringe', 'short', 'short'][randInt(0, 3)];
   rig.hair = makeHair(headG, hairStyle, hairC);
@@ -3287,6 +3298,19 @@ function buildCharacter(role) {
     bt.castShadow = true;
     attachR.add(bt);
   }
+  if (role === 'scammer') { // 小喇叭（揽客）
+    const horn = new THREE.Group();
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.2, 12), M(0xd8b04a, { metalness: 0.55, roughness: 0.35 }));
+    cone.rotation.x = Math.PI / 2;
+    horn.add(cone);
+    const mouth = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.06, 8), M(0x333333));
+    mouth.rotation.x = Math.PI / 2; mouth.position.z = -0.13;
+    horn.add(mouth);
+    horn.position.set(0, -0.3, 0.1); horn.rotation.y = 0.3;
+    horn.castShadow = true;
+    attachR.add(horn);
+    rig.screamHorn = horn;
+  }
   // 护士灭火器（怒气满时出现）
   if (isNurse) {
     const ext = new THREE.Group();
@@ -3322,7 +3346,7 @@ function buildCharacter(role) {
   root.add(koG);
   rig.koStars = koG;
 
-  if (['family', 'familyBrawler', 'drunk', 'chief', 'boss'].includes(role)) {
+  if (['family', 'familyBrawler', 'drunk', 'chief', 'boss', 'scammer'].includes(role)) {
     const warning = new THREE.Shape();
     warning.moveTo(0, 0);
     for (let i = 0; i <= 24; i++) {
@@ -4973,8 +4997,7 @@ let enemySequence = 0;
 
 function spawnEnemy(type, pos) {
   const def = ENEMY_DEFS[type];
-  const rig = buildCharacter(type === 'chief' ? 'chief' : type === 'boss' ? 'boss' : type === 'drunk' ? 'drunk' : (type === 'family' || type === 'scammer') ? 'familyBrawler' : 'family');
-  if (type === 'scammer') for (const m of (rig.mats || [])) { if (m.color) m.color.multiplyScalar(0.78); }
+  const rig = buildCharacter(type === 'chief' ? 'chief' : type === 'boss' ? 'boss' : type === 'drunk' ? 'drunk' : type === 'scammer' ? 'scammer' : type === 'family' ? 'familyBrawler' : 'family');
   rig.root.scale.setScalar(def.scale);
   if (rig.attackTell) rig.attackTell.scale.setScalar((def.attackRange + 0.5) / (1.78 * def.scale));
   const name = type === 'family' ? FAMILY_NAMES[randInt(0, FAMILY_NAMES.length - 1)] : { chief: '难缠患者', boss: '医闹头目', drunk: '醉酒闹事者', scammer: '号贩子' }[type];
@@ -4982,7 +5005,7 @@ function spawnEnemy(type, pos) {
     id: `enemy_${++enemySequence}`,
     type, def, name, rig,
     pos: pos.clone(), yaw: 0,
-    hp: def.hp, maxHp: def.hp,
+    hp: Math.round(def.hp * ((taskMgr.shift && taskMgr.shift.enemyHpMul) || 1)), maxHp: Math.round(def.hp * ((taskMgr.shift && taskMgr.shift.enemyHpMul) || 1)),
     dead: false, state: 'walk',
     stateT: 0, cdT: rand(0.4, 1.2),
     knock: new THREE.Vector3(),
@@ -5126,7 +5149,7 @@ function hitEnemy(e, dmg, dir, knock, heavy = false, fromSpray = false, weaponEf
   e.hp -= dmg;
   e.flash = 0.15;
   if (heavy) e.flash = 0.22;
-  const knockScale = e.type === 'drunk' ? 1.28 : e.type === 'chief' ? 0.82 : e.type === 'boss' ? 0.5 : 1;
+  const knockScale = e.type === 'drunk' ? 1.28 : e.type === 'scammer' ? 1.35 : e.type === 'chief' ? 0.82 : e.type === 'boss' ? 0.5 : 1;
   if (knock > 0) e.knock.addScaledVector(dir, knock * knockScale);
   // B1：号贩子滑头——轻击会被它顺势后撤拉开距离；重击与灭火喷射照样打实
   if (e.def.evasive && !heavy && !fromSpray && !e.dead) e.knock.addScaledVector(dir, 2.8);
@@ -5294,7 +5317,7 @@ function updateEnemies(dt) {
         e.walkPhase += dt * spd * 2.4;
         r.pose.rotation.x = lerp(r.pose.rotation.x, 0, 0.14);
         r.upper.rotation.x = lerp(r.upper.rotation.x, 0, 0.2);
-         animateEnemyWalk(r, e.walkPhase, e.type, e.def.wobble ? 1.25 : 1, animWalk);
+         animateEnemyWalk(r, e.walkPhase, e.type, e.type === 'scammer' ? 1.35 : e.def.wobble ? 1.25 : 1, animWalk);
         if (dist < e.def.attackRange + 0.2 && e.cdT <= 0) {
           e.state = 'windup'; e.stateT = e.def.windup;
           AudioSys.blip(320, 0.16, 'square', 0.055, 140, soundPanAt(e.pos)); // 出手前的方向提示音
@@ -5311,7 +5334,9 @@ function updateEnemies(dt) {
       }
       case 'windup': {
         e.yaw = Math.atan2(dir.x, dir.z);
-        const windup = e.type === 'drunk'
+        const windup = e.type === 'scammer'
+          ? { armR: -1.15, elbowR: -0.45, armL: -0.85, elbowL: -0.75, yaw: 0.42, upperX: 0.24, leg: -0.14 }
+          : e.type === 'drunk'
           ? { armR: -1.55, elbowR: -1.18, armL: -0.28, elbowL: -0.42, yaw: 0.18, upperX: 0.16, leg: -0.08 }
           : e.type === 'chief'
             ? { armR: -2.28, elbowR: -0.72, armL: -0.72, elbowL: -0.52, yaw: 0.2, upperX: 0.02, leg: -0.2 }
@@ -5327,7 +5352,9 @@ function updateEnemies(dt) {
         r.legR.rotation.x = lerp(r.legR.rotation.x, windup.leg, 0.16);
         if (e.stateT <= 0) {
           e.state = 'strike'; e.stateT = 0.18;
-          const strike = e.type === 'drunk'
+          const strike = e.type === 'scammer'
+            ? { armR: 1.05, elbowR: -0.12, yaw: -0.5, upperX: 0.3 }
+            : e.type === 'drunk'
             ? { armR: 0.42, elbowR: -0.72, yaw: -0.18, upperX: 0.22 }
             : e.type === 'chief'
               ? { armR: 0.72, elbowR: -0.18, yaw: -0.28, upperX: 0.04 }
@@ -6334,7 +6361,7 @@ if (new URLSearchParams(window.location.search).get('test') === '1') {
           state: player.state, x: player.pos.x, z: player.pos.z, yaw: player.yaw,
           equipped: player.equippedItem ? player.equippedItem.def.id : null,
         },
-        enemies: enemies.map(e => ({ id: e.id, type: e.type, name: e.name, hp: e.hp, dead: e.dead, x: e.pos.x, z: e.pos.z })),
+        enemies: enemies.map(e => ({ id: e.id, type: e.type, name: e.name, role: e.rig.role, hp: e.hp, maxHp: e.maxHp, state: e.state, dead: e.dead, x: e.pos.x, z: e.pos.z })),
         activeEvents: eventMgr.events.filter(e => e.state === 'active').map(e => ({ defId: e.defId, stage: e.stage, stageT: e.stageT, x: e.pos.x, z: e.pos.z })),
         eventLog: eventMgr.log.map(l => ({ defId: l.defId, result: l.result, handling: l.handling || null })),
         eventStats: { ...eventMgr.stats },
