@@ -191,8 +191,19 @@ function angleDiff(a, b) {
 /* 几何体/材质缓存（省内存） */
 const geoCache = new Map();
 function G(key, make) { if (!geoCache.has(key)) geoCache.set(key, make()); return geoCache.get(key); }
+// E4 材质分级：按用途给默认 roughness/metalness/envMapIntensity，GTA5 式微表面差异
+//   glossy（瓷砖/玻璃/金属）低粗糙高反射；matte（布面/纸面）高粗糙无反射；skin 介于其间带轻微次表面感（仅调 env）。
+const MAT_TIERS = {
+  glossy: { roughness: 0.32, metalness: 0.08, envMapIntensity: 0.85 },
+  metal: { roughness: 0.38, metalness: 0.78, envMapIntensity: 0.9 },
+  matte: { roughness: 0.92, metalness: 0.0, envMapIntensity: 0.18 },
+  skin: { roughness: 0.62, metalness: 0.0, envMapIntensity: 0.38 },
+  plastic: { roughness: 0.55, metalness: 0.02, envMapIntensity: 0.5 },
+};
 function M(c, opt = {}) {
-  return new THREE.MeshStandardMaterial(Object.assign({ color: c, roughness: 0.82, metalness: 0.04, envMapIntensity: 0.42 }, opt));
+  const tier = opt.tier ? MAT_TIERS[opt.tier] : null;
+  if (opt.tier) delete opt.tier;
+  return new THREE.MeshStandardMaterial(Object.assign({ color: c, roughness: 0.82, metalness: 0.04, envMapIntensity: 0.42 }, tier || {}, opt));
 }
 
 /* ---------------- 程序化纹理 ---------------- */
@@ -740,6 +751,13 @@ scene.add(dirLight);
 scene.add(dirLight.target);
 const corridorLight = new THREE.PointLight(0xfff2df, 60, 52, 1.4); corridorLight.position.set(0, 2.85, 0); scene.add(corridorLight);
 const corridorLight2 = new THREE.PointLight(0xfff2df, 42, 40, 1.4); corridorLight2.position.set(0, 2.85, -8); scene.add(corridorLight2);
+// E4：二级窗光/辅助光——长廊三处低强度冷暖补光，拉开纵深、压平顶光死角；低画质关
+const fillLights = [];
+if (QUALITY_TIER !== 'low') {
+  for (const [fx, fz, fc] of [[-2.2, 18, 0xdfeaf5], [2.2, -22, 0xffe9c9], [0, 38, 0xe8f0ff]]) {
+    const fl = new THREE.PointLight(fc, 14, 26, 1.6); fl.position.set(fx, 2.6, fz); scene.add(fl); fillLights.push(fl);
+  }
+}
 const emergencyLight = new THREE.PointLight(0xff2211, 0, 55, 1.5); emergencyLight.position.set(0, 2.9, 0); scene.add(emergencyLight);
 
 /* 后处理管线：GTAO / 泛光 / 调色；低配或软件渲染直接跳过，降低延迟与耗电 */
@@ -6456,6 +6474,8 @@ if (new URLSearchParams(window.location.search).get('test') === '1') {
           completed: [...taskMgr.completed].map(i => TASKS[i] && TASKS[i].id),
           lastTitle: record.lastTitle || null,
         },
+        grade: postfx && postfx.gradePass ? { lift: postfx.gradePass.uniforms.uLift.value } : null,
+        fillLights: (typeof fillLights !== 'undefined' ? fillLights.length : 0),
         handMesh: player.equippedItem ? {
           id: player.equippedItem.def.id, carried: !!player.equippedItem.carried, shape: player.equippedItem.def.shape,
           visible: !!player.equippedItem.mesh.visible,

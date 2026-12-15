@@ -28,6 +28,10 @@ const GradeShader = {
     uRage: { value: 0 },
     uMusic: { value: 0 },
     uMusicBeat: { value: 0 },
+    // E4：电影级三区调色（Lift 抬黑位 / 高光保护 rolloff / 柔化），常量级、全程启用
+    uLift: { value: 0.022 },
+    uHighlights: { value: 0.88 },
+    uSoft: { value: 0.35 },
   },
   vertexShader: /* glsl */`
     varying vec2 vUv;
@@ -50,6 +54,9 @@ const GradeShader = {
     uniform float uRage;
     uniform float uMusic;
     uniform float uMusicBeat;
+    uniform float uLift;
+    uniform float uHighlights;
+    uniform float uSoft;
     varying vec2 vUv;
 
     float hash(vec2 p) {
@@ -85,6 +92,15 @@ const GradeShader = {
       // 饱和度与对比：战斗音乐强度时略微提升节奏感
       col = mix(vec3(l), col, uSaturation + uMusic * 0.06 + uMusicBeat * 0.03);
       col = (col - 0.5) * (uContrast + uMusicBeat * 0.04) + 0.5;
+      // E4 三区调色：Lift 抬黑位避免死黑，中间调 S 曲线保护，Gain 压高光（rolloff 0.88 附近渐近）
+      col = col * (1.0 - uLift) + vec3(uLift * 0.92, uLift * 0.98, uLift * 1.05);
+      float mid = smoothstep(0.06, 0.94, l);
+      col = mix(col, col * 1.02 + vec3(0.004), mid * 0.35);
+      float hiRoll = smoothstep(0.72, 1.0, l);
+      col = mix(col, col * (0.82 + 0.18 * (1.0 - hiRoll)) + vec3(0.02, 0.018, 0.012) * hiRoll, hiRoll * uHighlights * 0.5);
+      // E4 柔化：高对比区轻微晕开（用 5 邻域邻居的柔和版混入），压塑料锐边与锯齿闪烁
+      vec3 softCol = mix(col, nb, uSoft * 0.35);
+      col = mix(col, softCol, smoothstep(0.35, 0.95, l) * uSoft * 0.6 + (1.0 - smoothstep(0.0, 0.35, l)) * uSoft * 0.25);
       // 电影式分离色调：冷阴影 + 暖高光
       float sh = 1.0 - smoothstep(0.0, 0.45, l);
       float hi = smoothstep(0.55, 1.0, l);
