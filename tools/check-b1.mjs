@@ -270,10 +270,11 @@ try {
       await page.waitForTimeout(150);
     }
     ok('挑战 HUD 显示目标', /限时清场/.test(titleOn), String(titleOn));
-    const enemyCountBeforeSpawn = st.enemies.length;
+    const enemyCountBeforeSpawn = st.enemies.filter(e => !e.dead).length;
     await page.evaluate(() => window.__bddTest.advanceChallenge(5.2));
     st = await snap(page);
-    ok('挑战刷出全部 6 名敌人', st.challenge.spawned === 6 && st.enemies.length === enemyCountBeforeSpawn + 6, `spawned=${st.challenge.spawned} enemies=${st.enemies.length}`);
+    const aliveAfter = st.enemies.filter(e => !e.dead).length;
+    ok('挑战刷出全部 6 名敌人', st.challenge.spawned === 6 && aliveAfter === enemyCountBeforeSpawn + 6, `spawned=${st.challenge.spawned} alive=${aliveAfter} before=${enemyCountBeforeSpawn}`);
     // 为让端到端清场在软件渲染下稳定快速，把场上敌人血量压到一击可倒（仍走真实 J 键命中与击杀逻辑）
     // 同时给限时挑战留足计时余量，避免软件渲染低帧率下测试被超时打断
     await page.evaluate(() => { window.__bddTest.setEnemyHp(12); window.__bddTest.setChallengeTime(120); });
