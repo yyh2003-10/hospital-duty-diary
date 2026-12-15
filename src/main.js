@@ -508,6 +508,7 @@ const AudioSys = {
     this.blip(run ? 92 : 74, 0.05, 'sine', 0.03, -18);
   },
   whoosh(pan = 0) { this.noise(0.16, 0.1, rand(1600, 2200), 0.5, pan); },
+  dodge() { this.noise(0.16, 0.09, rand(900, 1300), 0.6); this.blip(300, 0.08, 'triangle', 0.045, 220); },
   thud(pan = 0) { this.blip(64, 0.24, 'sine', 0.42, -26, pan); this.noise(0.16, 0.2, 280, 0.7, pan); },
   block() { this.blip(1180, 0.09, 'square', 0.09); this.blip(1720, 0.07, 'triangle', 0.05); this.noise(0.08, 0.08, 2200, 0.7); },
   hurt(pan = 0) { this.blip(170, 0.16, 'sawtooth', 0.2, -70, pan); this.noise(0.1, 0.12, 400, 1, pan); this.blip(62, 0.18, 'sine', 0.22, -18, pan); },
@@ -566,17 +567,21 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.06;
 renderer.shadowMap.enabled = !LOW_SPEC;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+// 画质档：low / medium / high（低档跳过环境反射与后处理，保住帧率与操作响应）
+const QUALITY_TIER = QUALITY_PARAM || detectQualityTier(renderer, LOW_SPEC, isTouch);
 
 const scene = new THREE.Scene();
 // 医院白天/值班基调：干净的青灰背景 + 淡雾，分区靠导视色、灯箱和柔和补光区分
 scene.background = new THREE.Color(0xcfd8d6);
 scene.fog = new THREE.Fog(0xcfd8d6, 26, 78);
 
-// 室内环境反射贴图（PMREM）：金属、玻璃和地面能反射环境高光
+// 室内环境反射贴图（PMREM）：金属、玻璃和地面能反射环境高光；低画质档跳过以省性能
 try {
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-  pmrem.dispose();
+  if (QUALITY_TIER !== 'low') {
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+  }
 } catch (e) { console.warn('环境反射贴图不可用，继续使用普通光照。', e); }
 
 const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.1, 120);
@@ -607,9 +612,9 @@ const corridorLight = new THREE.PointLight(0xfff2df, 60, 52, 1.4); corridorLight
 const corridorLight2 = new THREE.PointLight(0xfff2df, 42, 40, 1.4); corridorLight2.position.set(0, 2.85, -8); scene.add(corridorLight2);
 const emergencyLight = new THREE.PointLight(0xff2211, 0, 55, 1.5); emergencyLight.position.set(0, 2.9, 0); scene.add(emergencyLight);
 
-/* 后处理管线：GTAO / 泛光 / 调色（低配或软件渲染时自动降档） */
+/* 后处理管线：GTAO / 泛光 / 调色；低配或软件渲染直接跳过，降低延迟与耗电 */
 try {
-  postfx = createPostFX(renderer, scene, camera, { quality: QUALITY_PARAM || detectQualityTier(renderer, LOW_SPEC, isTouch) });
+  postfx = QUALITY_TIER === 'low' ? null : createPostFX(renderer, scene, camera, { quality: QUALITY_TIER });
 } catch (e) {
   console.warn('后处理不可用，使用基础渲染。', e);
   postfx = null;
@@ -905,6 +910,11 @@ function applyWeaponOnHit(e, weapon, dir) {
   if (weapon.slow) e.slowT = Math.max(e.slowT || 0, weapon.slow);
   if (weapon.burn) { e.burnT = Math.max(e.burnT || 0, weapon.burn); e.burnTickT = 0; }
   if (weapon.stun && !e.dead) e.stateT = Math.max(e.stateT || 0, weapon.stun);
+  // 状态提示：让不同医疗武器的效果一眼可辨（灼烧/眩晕/减速）
+  if (!e.dead) {
+    const tag = weapon.burn ? '灼烧' : weapon.stun ? '眩晕' : weapon.slow ? '减速' : '';
+    if (tag) scorePopup(tag, e.pos.clone().setY(2.05 * (e.def?.scale || 1)), 'block');
+  }
 }
 
 function useSpecialWeapon(item, effect) {
@@ -3174,6 +3184,10 @@ window.addEventListener('keydown', e => {
   if (game.state === 'playing' && !e.repeat && e.code === 'KeyG') pickupNearbyItem();
   if (game.state === 'playing' && !e.repeat && e.code === 'KeyQ') useEquippedItem();
   if (game.state === 'playing' && !e.repeat && e.code === 'KeyX') dropEquippedItem();
+  // 攻击/喷射/闪避在按下瞬间就响应，不等下一帧，也不受命中停顿影响
+  if (game.state === 'playing' && !e.repeat && e.code === 'KeyJ') tryAttack();
+  if (game.state === 'playing' && !e.repeat && e.code === 'KeyK') tryExtinguisher();
+  if (game.state === 'playing' && !e.repeat && e.code === 'Space') { e.preventDefault(); tryDodge(); }
   if (story.active && (e.code === 'Space' || e.code === 'Enter' || e.code === 'KeyJ')) { e.preventDefault(); advanceStory(); }
 });
 window.addEventListener('keyup', e => { keys[e.code] = false; });
@@ -3284,6 +3298,7 @@ function setupTouchUI() {
   }
   bindBtn($('btnAtk'), () => { if (game.state === 'playing') tryAttack(); });
   bindBtn($('btnSpray'), () => { if (game.state === 'playing') tryExtinguisher(); });
+  bindBtn($('btnDodge'), () => { if (game.state === 'playing') tryDodge(); });
 
   // 一个情境动作键处理物品、交谈、护理和自由活动突发。
   const actionBtn = $('btnInteract');
@@ -3361,6 +3376,11 @@ function updateTouchButtons() {
   const held = player.equippedItem;
   const nearby = !held && nearestPickupable(player.pos.x, player.pos.z, 1.8);
   action.classList.toggle('ready', atCareTarget || !!held || !!nearby);
+  const dodge = $('btnDodge');
+  if (dodge) {
+    const canDodge = player.dodgeCd <= 0 && player.dodgeT <= 0 && player.stamina >= DODGE_COST && player.state !== 'spray' && player.stunT <= 0;
+    dodge.classList.toggle('ready', canDodge);
+  }
   if (atCareTarget) {
     action.querySelector('.em').textContent = '🩺';
     action.querySelector('.lbl').textContent = '按住护理';
@@ -3383,7 +3403,8 @@ const player = {
   yaw: 0, hp: 100, maxHp: 100,
   rage: 0, stamina: 100,
   state: 'normal',
-  attackStep: 0, attackT: 0, attackQueued: false, attackHitDone: false,
+  attackStep: 0, attackT: 0, attackQueued: false, attackHitDone: false, attackBufferT: 0,
+  dodgeT: 0, dodgeCd: 0, dodgeDir: null, dodgeReward: false,
   sprayT: 0, sprayTick: 0,
   combo: 0, comboT: 0, maxCombo: 0,
   stunT: 0, walkPhase: 0, moving: false, invulnT: 0, stepT: 0,
@@ -3405,10 +3426,52 @@ function soundPanAt(pos) {
 }
 
 function tryAttack() {
-  if (player.state !== 'normal' && player.state !== 'attack') return;
-  if (player.state === 'attack') { player.attackQueued = true; return; }
-  if (player.stunT > 0) return;
+  // 闪避/喷射/硬直中按下的攻击记入短缓冲，状态结束立刻出手（手感不丢指令）
+  if (player.state !== 'normal' && player.state !== 'attack') { player.attackBufferT = 0.2; return; }
+  if (player.state === 'attack') {
+    if (player.attackStep < 2) player.attackQueued = true;
+    else player.attackBufferT = 0.2; // 第三击收招中按下，收招结束马上重新起手
+    return;
+  }
+  if (player.stunT > 0) { player.attackBufferT = 0.2; return; }
+  player.attackBufferT = 0;
   startAttackStep(player.attackStep || 0);
+}
+
+// 闪避：短距离冲刺 + 短暂无敌，消耗体力；命中后收招可取消后摇
+const DODGE_DUR = 0.26, DODGE_CD = 0.85, DODGE_COST = 18, DODGE_SPEED = 12.5;
+function tryDodge() {
+  const p = player;
+  if (game.state !== 'playing') return false;
+  if (p.state === 'spray' || p.stunT > 0 || p.dodgeT > 0 || p.dodgeCd > 0 || p.stamina < DODGE_COST) return false;
+  if (p.state === 'attack' && p.attackT < 0.24) return false; // 起手不可取消，避免无责任打断连招
+  let ix = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
+  let iz = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0);
+  if (isTouch && touchInput.joyActive) { ix = touchInput.moveX; iz = -touchInput.moveY; }
+  let dx, dz;
+  if (Math.abs(ix) > 0.15 || Math.abs(iz) > 0.15) {
+    const fx = Math.sin(camYaw), fz = Math.cos(camYaw);
+    dx = fx * iz + (-Math.cos(camYaw)) * ix;
+    dz = fz * iz + Math.sin(camYaw) * ix;
+    const len = Math.hypot(dx, dz) || 1;
+    dx /= len; dz /= len;
+  } else {
+    // 没有方向输入时向后闪避
+    dx = -Math.sin(p.yaw); dz = -Math.cos(p.yaw);
+  }
+  p.state = 'dodge';
+  p.dodgeT = DODGE_DUR;
+  p.dodgeCd = DODGE_CD;
+  p.dodgeDir = { x: dx, z: dz };
+  p.dodgeReward = true;
+  p.attackQueued = false;
+  p.stamina = Math.max(0, p.stamina - DODGE_COST);
+  p.invulnT = Math.max(p.invulnT, 0.34);
+  p.yaw = Math.atan2(dx, dz);
+  AudioSys.dodge();
+  for (let i = 0; i < 4; i++) emit(puffs, new THREE.Vector3(p.pos.x, 0.12, p.pos.z), new THREE.Vector3(-dx, 0.25, -dz), rand(1.2, 2.2), 0.7, rand(0.18, 0.32));
+  shake(0.22);
+  return true;
 }
 function startAttackStep(step) {
   player.state = 'attack';
@@ -3636,9 +3699,20 @@ function playerSprayUpdate(dt) {
 }
 
 function hurtPlayer(dmg, fromDir, pan = 0) {
-  if (player.invulnT > 0 || game.state !== 'playing') return;
+  if (game.state !== 'playing') return;
+  if (player.invulnT > 0) {
+    // 闪避无敌期间躲开攻击：奖励少量怒气，鼓励看准敌人出手再闪
+    if (player.dodgeReward) {
+      player.dodgeReward = false;
+      addRage(10);
+      scorePopup('闪避成功', player.pos.clone().setY(1.9), 'block');
+      AudioSys.block();
+    }
+    return;
+  }
   player.hp -= dmg;
   player.invulnT = 0.35;
+  player.dodgeReward = false;
   if (player.combo >= 3) centerPopup('连击中断', 'small', 600);
   player.combo = 0;
   AudioSys.hurt(pan);
@@ -3655,13 +3729,31 @@ function updatePlayer(dt) {
   const p = player;
   p.invulnT = Math.max(0, p.invulnT - dt);
   p.stunT = Math.max(0, p.stunT - dt);
+  p.dodgeCd = Math.max(0, (p.dodgeCd || 0) - dt);
+  p.attackBufferT = Math.max(0, (p.attackBufferT || 0) - dt);
   if (p.comboT > 0) { p.comboT -= dt; if (p.comboT <= 0) p.combo = 0; }
 
   if (p.state === 'attack') playerAttackUpdate(dt);
   else if (p.state === 'spray') playerSprayUpdate(dt);
+  else if (p.state === 'dodge') {
+    p.dodgeT -= dt;
+    const from = p.pos.clone();
+    const spd = DODGE_SPEED * (0.35 + 0.65 * Math.max(0, p.dodgeT / DODGE_DUR));
+    p.pos.x += p.dodgeDir.x * spd * dt;
+    p.pos.z += p.dodgeDir.z * spd * dt;
+    blockRoomWallCrossing(p.pos, from, p.pos);
+    p.walkPhase += dt * 14;
+    animWalk(p.rig, p.walkPhase, 1.0, 0);
+    if (p.dodgeT <= 0) { p.state = 'normal'; p.dodgeDir = null; }
+  }
 
   if (keys.KeyJ) tryAttack();
   if (keys.KeyK) tryExtinguisher();
+  // 输入缓冲：闪避/硬直/收招结束的瞬间自动接上缓存的攻击
+  if (p.state === 'normal' && p.attackBufferT > 0 && p.stunT <= 0) {
+    p.attackBufferT = 0;
+    startAttackStep(0);
+  }
 
   // 方向键备用转视角
   if (keys.ArrowLeft) camYaw += 2.4 * dt;
@@ -3680,9 +3772,10 @@ function updatePlayer(dt) {
   const R = new THREE.Vector3(-Math.cos(camYaw), 0, Math.sin(camYaw));
   const move = new THREE.Vector3().addScaledVector(F, iz).addScaledVector(R, ix);
   const moveLen = Math.min(1, move.length());
-  p.moving = moveLen > 0.06;
+  p.moving = moveLen > 0.06 && p.state !== 'dodge';
 
   let speed = wantRun ? 6.6 : 4.3;
+  if (p.state === 'dodge') speed = 0; // 闪避位移由闪避分支单独驱动
   if (p.state === 'attack') speed *= (p.attackHitDone ? 0.45 : 0.3);
   if (p.state === 'spray') speed *= 0.4;
   if (p.stunT > 0) speed = 0;
@@ -4445,6 +4538,8 @@ function hitEnemy(e, dmg, dir, knock, heavy = false, fromSpray = false, weaponEf
   const vfxShape = weaponEffect && weaponEffect.shape;
   let blockedHit = false;
   if (vfxShape && weaponFx(vfxShape)) { e.fxTint = weaponFx(vfxShape).color; e.fxTintT = 0.16; }
+  // 手术刀等穿透武器面对格挡时给出明确"破防"提示
+  if (e.def.block && weaponEffect && weaponEffect.pierce && e.state !== 'stagger') scorePopup('破防！', e.pos.clone().setY(2.0 * e.def.scale), 'block');
   // 重击会破防：第三下与武器挥击无视难缠患者的格挡；手术刀突刺(pierce)也直接破防
   if (e.def.block && !fromSpray && !heavy && Math.random() < 0.22 && e.state !== 'stagger' && !(weaponEffect && weaponEffect.pierce)) {
     blockedHit = true;
@@ -5227,6 +5322,7 @@ function resetGame() {
   Object.assign(player, {
     hp: 100, rage: 0, stamina: 100, state: 'normal', attackStep: 0, attackQueued: false,
     combo: 0, maxCombo: 0, stunT: 0, invulnT: 0, attackT: 0, stepT: 0,
+    attackBufferT: 0, dodgeT: 0, dodgeCd: 0, dodgeDir: null, dodgeReward: false,
     equippedItem: null,
   });
   player.pos.set(0, 0, -2);

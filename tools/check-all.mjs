@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const scripts = ['check.mjs', 'check-nav.mjs', 'check-npc.mjs', 'check-events.mjs', 'check-items.mjs', 'check-task-flow.mjs', 'check-story-graph.mjs', 'check-pushables.mjs', 'check-enemy-motion.mjs', 'check-visual.mjs', 'check-smoke.mjs'];
+const scripts = ['check.mjs', 'check-nav.mjs', 'check-npc.mjs', 'check-events.mjs', 'check-items.mjs', 'check-task-flow.mjs', 'check-story-graph.mjs', 'check-pushables.mjs', 'check-enemy-motion.mjs', 'check-visual.mjs', 'check-controls.mjs', 'check-smoke.mjs'];
 let failed = 0;
 for (const s of scripts) {
   console.log('\n========== ' + s + ' ==========');

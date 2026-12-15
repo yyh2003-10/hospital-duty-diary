@@ -135,6 +135,9 @@
   #btnAtk { width:84px; height:84px; right:max(28px, env(safe-area-inset-right)); bottom:max(24px, env(safe-area-inset-bottom)); font-size:34px; background:radial-gradient(circle at 35% 30%, rgba(255,120,90,.35), rgba(80,10,10,.5)); border-color:rgba(255,150,110,.5); }
   #btnSpray { display:none; width:56px; height:56px; right:max(136px, calc(env(safe-area-inset-right) + 124px)); bottom:calc(max(24px, env(safe-area-inset-bottom)) + 122px); font-size:22px; border-color:rgba(255,215,94,.6); }
   #btnSpray.ready { display:flex; filter:none; border-color:#ffd75e; box-shadow:0 0 18px rgba(255,215,94,.55),0 4px 14px rgba(0,0,0,.4); animation:ragePulse .6s infinite alternate; }
+  #btnDodge { width:64px; height:64px; right:max(122px, calc(env(safe-area-inset-right) + 110px)); bottom:max(34px, calc(env(safe-area-inset-bottom) + 10px)); font-size:24px; border-color:rgba(130,210,255,.55); opacity:.55; filter:grayscale(.35); }
+  #btnDodge.ready { opacity:1; filter:none; border-color:rgba(150,225,255,.95); box-shadow:0 0 14px rgba(120,205,255,.4), 0 4px 14px rgba(0,0,0,.4); }
+  #btnDodge .lbl { font-size:11px; }
   #btnInteract { width:76px; height:76px; right:max(32px, env(safe-area-inset-right)); bottom:calc(max(24px, env(safe-area-inset-bottom)) + 112px); font-size:28px; border-color:rgba(255,215,94,.62); }
   #btnInteract .lbl { font-size:11px; }
   #btnInteract.ready { border-color:#ffd75e; box-shadow:0 0 16px rgba(255,215,94,.4),0 4px 14px rgba(0,0,0,.4); }
@@ -222,6 +225,7 @@
     #joyZone { width:152px; height:152px; left:max(16px, env(safe-area-inset-left)); }
     #btnAtk { width:84px; height:84px; right:max(28px, env(safe-area-inset-right)); bottom:max(24px, env(safe-area-inset-bottom)); font-size:34px; }
     #btnSpray { width:56px; height:56px; right:max(136px, calc(env(safe-area-inset-right) + 124px)); bottom:calc(max(24px, env(safe-area-inset-bottom)) + 122px); font-size:22px; }
+    #btnDodge { width:64px; height:64px; right:max(122px, calc(env(safe-area-inset-right) + 110px)); bottom:max(34px, calc(env(safe-area-inset-bottom) + 10px)); font-size:24px; }
     #btnInteract { width:76px; height:76px; right:max(32px, env(safe-area-inset-right)); bottom:calc(max(24px, env(safe-area-inset-bottom)) + 112px); font-size:28px; }
   }
   #cover { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(rgba(0,0,0,.25), transparent 30%, transparent 75%, rgba(0,0,0,.3)); }

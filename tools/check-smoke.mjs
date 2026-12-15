@@ -75,7 +75,8 @@ try {
   page.on('response', r => { if (r.status() >= 400) badResponses.push(r.url() + ' ' + r.status()); });
   page.on('console', m => { if (m.type() === 'error') consoleErrors.push(m.text().slice(0, 200)); });
 
-  await page.goto(base, { waitUntil: 'domcontentloaded', timeout: 30000 });
+  // 冒烟固定强制低画质档：软件渲染下跳过后期管线，保证 CI 能稳定截到画面
+  await page.goto(base + '?low', { waitUntil: 'domcontentloaded', timeout: 60000 });
   ok('页面打开', true);
 
   const panel = page.locator('#overlay .panel');
@@ -125,7 +126,8 @@ try {
   ok('可操作状态 body.playing', playingNow && entered);
 
   async function shotKey() {
-    const buf = await page.screenshot({ type: 'png' });
+    // CI 的软件渲染较慢，截图超时放宽到 90 秒
+    const buf = await page.screenshot({ type: 'png', timeout: 90000 });
     return { len: buf.length, mid: buf.subarray(buf.length >> 1, (buf.length >> 1) + 64).toString('base64') };
   }
   const before = await shotKey();
@@ -141,6 +143,16 @@ try {
   await page.waitForTimeout(400);
   const afterAtk = await shotKey();
   ok('按 J 攻击三下画面变化', beforeAtk.len !== afterAtk.len || beforeAtk.mid !== afterAtk.mid, `len ${beforeAtk.len}->${afterAtk.len}`);
+
+  // 闪避（空格）：按下后应产生位移+残影，画面发生变化
+  const beforeDodge = await shotKey();
+  await page.keyboard.down('KeyD');
+  await page.keyboard.press('Space');
+  await page.waitForTimeout(260);
+  await page.keyboard.up('KeyD');
+  await page.waitForTimeout(420);
+  const afterDodge = await shotKey();
+  ok('按空格闪避画面变化', beforeDodge.len !== afterDodge.len || beforeDodge.mid !== afterDodge.mid, `len ${beforeDodge.len}->${afterDodge.len}`);
 
   await page.keyboard.down('KeyW'); await page.waitForTimeout(400); await page.keyboard.up('KeyW');
 
