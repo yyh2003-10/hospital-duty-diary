@@ -202,6 +202,8 @@ try {
       const log1 = st.eventLog.find(l => l.defId === 'familyArgument');
       ok('选安抚：和平结局+50分+体力-15', !!log1 && log1.result === 'peaceful' && log1.handling === 'pacify' && st.score === scoreBefore + 50 && st.player.stamina <= staminaBefore - 10,
         `score ${scoreBefore}->${st.score} stamina ${staminaBefore.toFixed(0)}->${st.player.stamina.toFixed(0)} log=${JSON.stringify(log1)}`);
+      // 全量跑时 NPC 可能刚好离事件点 >8（assist 只记 8 内者），等任意 NPC 走近后再断言，避免时序误判；记忆一旦写入不会消失
+      st = await waitSnap(page, s => s.npcs.some(n => n.memory.includes('assist')), 12000);
       ok('安抚后附近 NPC 记 assist', st.npcs.some(n => n.memory.includes('assist')), st.npcs.map(n => n.name + ':' + n.memory.join('/')).join(' '));
     }
 

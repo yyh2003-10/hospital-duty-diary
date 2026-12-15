@@ -2268,8 +2268,8 @@ function makeFace(headG, opt) {
     F[side < 0 ? 'eyeL' : 'eyeR'] = eye;
     // 眉毛
     const brow = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.014, 0.02), M(opt.hair));
-    brow.position.set(side * 0.062, 0.082, 0.14);
-    brow.rotation.z = opt.angry ? side * -0.32 : side * -0.06;
+    brow.position.set(side * 0.062, opt.worry ? 0.09 : 0.082, 0.14); // E3：忧虑眉位置略高
+    brow.rotation.z = opt.worry ? side * 0.36 : opt.angry ? side * -0.32 : side * -0.06; // E3：worry 时内侧挑眉（忧虑）
     headG.add(brow);
   }
   // 鼻子
@@ -2294,6 +2294,20 @@ function makeFace(headG, opt) {
     ear.position.set(side * 0.158, 0, 0.01);
     ear.scale.set(0.6, 1, 0.8);
     headG.add(ear);
+  }
+  // E3：疲惫眼圈（家属 0x8a6f5f）/ 解酒茶渍（drunk 0xc9a24a）
+  if (opt.underEye) {
+    for (const side of [-1, 1]) {
+      const ring = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), M(opt.underEye, { roughness: 0.85 }));
+      ring.position.set(side * 0.062, -0.008, 0.142); ring.scale.set(1.15, 0.55, 0.35); headG.add(ring);
+    }
+  }
+  // 家属下垂疲惫眼睑
+  if (opt.worry) {
+    for (const side of [-1, 1]) {
+      const lid = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.014, 0.012), M(opt.hair, { roughness: 0.9 }));
+      lid.position.set(side * 0.062, -0.02, 0.148); lid.rotation.z = side * -0.12; headG.add(lid);
+    }
   }
   // 腮红（醉汉/护士淡妆）
   if (opt.blush) {
@@ -2443,6 +2457,13 @@ function makeHair(headG, style, hairColor) {
     tie.rotation.x = Math.PI / 2 - 0.18;
     headG.add(tie);
     H.pony = ponyPivot;
+  } else if (style === 'slick') { // E3：大背头（醉酒者专属）
+    const slickDome = new THREE.Mesh(new THREE.SphereGeometry(0.172, 14, 10, 0, TAU, 0, Math.PI * 0.56), hm);
+    slickDome.position.set(0, 0.02, -0.014); slickDome.scale.set(0.9, 0.8, 1.02); slickDome.castShadow = true; headG.add(slickDome);
+    const backSweep = new THREE.Mesh(new THREE.SphereGeometry(0.16, 14, 10, 0, TAU, 0, Math.PI * 0.4), hm);
+    backSweep.position.set(0, 0.055, -0.052); backSweep.scale.set(0.9, 0.58, 1.06); headG.add(backSweep);
+    const fringe = new THREE.Mesh(new THREE.SphereGeometry(0.15, 14, 10, 0, TAU, 0, Math.PI * 0.32), hm);
+    fringe.position.set(0, 0.1, 0.02); fringe.scale.set(0.92, 0.48, 1.0); headG.add(fringe);
   } else if (style === 'cap') { // 号贩子鸭舌帽：短发顶 + 帽檐（E1）
     const dome = new THREE.Mesh(new THREE.SphereGeometry(0.17, 14, 10, 0, TAU, 0, Math.PI * 0.55), hm);
     dome.position.set(0, 0.02, -0.01);
@@ -2559,7 +2580,7 @@ function buildCharacter(role) {
   const female = isNurse || (isFamilyBrawler ? !!appearance.female : role === 'family' && Math.random() < 0.45);
 
   /* ---- 腿（髋-膝-脚） ---- */
-  const pantsC = isPlayerNurse ? 0xf4f5f1 : role === 'nurse' ? 0xf5f6f2 : role === 'chief' ? 0x2c3038 : role === 'boss' || isSecurity ? 0x33383f : role === 'scammer' ? 0x2e4a3e : isFamilyBrawler ? [0x33383f, 0x4a4438, 0x393d40][familyVariant] : isOrderly ? 0x35434b : [0x3a4046, 0x4a4438, 0x2f3a44, 0x50524a][randInt(0, 3)];
+  const pantsC = isPlayerNurse ? 0xf4f5f1 : role === 'nurse' ? 0xf5f6f2 : role === 'chief' ? 0x2c3038 : role === 'boss' || isSecurity ? 0x33383f : role === 'scammer' ? 0x2e4a3e : role === 'drunk' ? 0x4a4038 : role === 'family' ? 0x54595f : isFamilyBrawler ? /* E3：family/drunk 专属裤色 */ [0x33383f, 0x4a4438, 0x393d40][familyVariant] : isOrderly ? 0x35434b : [0x3a4046, 0x4a4438, 0x2f3a44, 0x50524a][randInt(0, 3)];
   const shoeC = isNurse ? 0xf8f8f5 : isFamilyBrawler ? 0x29282a : [0x2c2c30, 0x4a3a2c, 0x333a40][randInt(0, 2)];
   for (const side of [-1, 1]) {
     const hip = new THREE.Group();
@@ -2794,9 +2815,10 @@ function buildCharacter(role) {
   } else {
     // 敌人躯干（椭球）
     let jacketC;
-    if (role === 'chief') jacketC = 0xf2f2ec;
+    if (role === 'chief') jacketC = 0xf2f2ec; // E3：科长白大褂
+    else if (role === 'family') jacketC = 0x708090; // E3：普通家属探视蓝灰外套
     else if (role === 'boss') jacketC = 0xf5f3ea;
-    else if (role === 'drunk') jacketC = 0x5c8a4e;
+    else if (role === 'drunk') jacketC = 0x5c8a4e; // E3：醉酒者旧绿夹克
     else if (role === 'scammer') jacketC = 0xb8532f;
     else if (isFamilyBrawler) jacketC = [0x74604d, 0x526a78, 0x7b5148][familyVariant];
     else if (isOrderly) jacketC = 0x6caaa5;
@@ -2895,7 +2917,7 @@ function buildCharacter(role) {
   }
 
   /* ---- 手臂（肩-肘-手） ---- */
-  const sleeveC = isPlayerNurse ? 0xf3f5f1 : isFamilyBrawler ? [0x665340, 0x465c68, 0x6b443d][familyVariant] : role === 'nurse' ? 0xf5f6f2 : role === 'chief' || role === 'boss' ? 0xf2f2ec : role === 'drunk' ? 0x5c8a4e : role === 'scammer' ? 0xb8532f : isOrderly ? 0x4f918d : isSecurity ? 0x2d4e63 : null;
+  const sleeveC = isPlayerNurse ? 0xf3f5f1 : isFamilyBrawler ? [0x665340, 0x465c68, 0x6b443d][familyVariant] : role === 'nurse' ? 0xf5f6f2 : role === 'chief' || role === 'boss' ? 0xf2f2ec : role === 'drunk' ? 0x5c8a4e : role === 'scammer' ? 0xb8532f : role === 'family' ? 0x708090 : isOrderly /* E3：family 袖管贴合 */ ? 0x4f918d : isSecurity ? 0x2d4e63 : null;
   for (const side of [-1, 1]) {
     const shoulder = new THREE.Group();
     shoulder.position.set(side * (isPlayerNurse ? 0.20 : role === 'boss' ? 0.3 : 0.245), isPlayerNurse ? 0.37 : 0.46, 0);
@@ -3002,6 +3024,8 @@ function buildCharacter(role) {
     angry: !isNurse && !isOrderly && !isSecurity,
     smile: isNurse || isOrderly,
     blush: isNurse || role === 'drunk',
+    worry: role === 'family', // E3：普通家属忧虑眉 + 疲惫脸色
+    underEye: role === 'family' ? 0x8a6f5f : role === 'drunk' ? 0xc9a24a : null, // E3：家属疲惫眼圈 / 醉者解酒茶渍眼
     noseColor: role === 'drunk' ? 0xd86a5a : null,
     iris: role === 'boss' ? 0x3a2c20 : undefined,
     lashes: isNurse,
@@ -3015,7 +3039,7 @@ function buildCharacter(role) {
   else if (isFamilyBrawler) hairStyle = 'messy';
   else if (role === 'chief') hairStyle = 'combover';
   else if (role === 'boss') hairStyle = 'thinning';
-  else if (role === 'drunk') hairStyle = 'messy';
+  else if (role === 'drunk') hairStyle = 'slick'; // E3：醉酒者大背头，与 familyBrawler messy 分开
   else if (role === 'scammer') hairStyle = 'cap';
   else if (female) hairStyle = 'bunLady';
   else hairStyle = ['short', 'baldFringe', 'short', 'short'][randInt(0, 3)];
@@ -3226,6 +3250,10 @@ function buildCharacter(role) {
     flap.position.set(0.14, -0.095, 0.132); upper.add(flap);
     const clasp = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.028, 0.012), M(0xd0aa5b, { metalness: 0.58, roughness: 0.38 }));
     clasp.position.set(0.14, -0.115, 0.185); upper.add(clasp);
+    const escortTag = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.05, 0.008), M(0xf4ecd6, { roughness: 0.6 })); // E3：斜挎包陪护证
+    escortTag.position.set(0.14, -0.175, 0.178); escortTag.rotation.x = -0.06; upper.add(escortTag);
+    const escortStripe = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.014, 0.009), M(0xc23b2e, { roughness: 0.55 }));
+    escortStripe.position.set(0.14, -0.16, 0.179); upper.add(escortStripe);
   }
 
   if (role === 'drunk') {
@@ -3295,8 +3323,25 @@ function buildCharacter(role) {
     bNeck.position.y = 0.14;
     bt.add(bBody, bNeck);
     bt.position.set(0, -0.3, 0.05);
+    // E3 解酒茶杯在下方独立 if 块加入左手
+    void 0;
     bt.castShadow = true;
     attachR.add(bt);
+  }
+  if (role === 'drunk') { // E3：左手解酒茶杯 + 旧夹克三纽扣开襟
+    const teaCup = new THREE.Group();
+    const cupBody = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.036, 0.09, 12), M(0xf2ede0, { roughness: 0.35 }));
+    const teaTop = new THREE.Mesh(new THREE.CylinderGeometry(0.037, 0.037, 0.012, 12), M(0xb97a2e, { roughness: 0.25 }));
+    teaTop.position.y = 0.042;
+    teaCup.add(cupBody, teaTop);
+    teaCup.position.set(0, -0.3, 0.06);
+    teaCup.castShadow = true;
+    attachL.add(teaCup);
+    const btnM = M(0x2e2a24, { roughness: 0.5 });
+    for (let bi = 0; bi < 3; bi++) {
+      const btn = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 6), btnM);
+      btn.position.set(0.028, 0.3 - bi * 0.14, 0.175); upper.add(btn);
+    }
   }
   if (role === 'scammer') { // 小喇叭（揽客）
     const horn = new THREE.Group();
