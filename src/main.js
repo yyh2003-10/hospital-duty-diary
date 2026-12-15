@@ -12,6 +12,8 @@ import { identityForRole } from './npc_profiles.js';
 import { createStoryRuntime, noteSharedEvent, selectEvent, startEvent, resolveChoice } from './story_event_graph.js';
 import { animateEnemyWalk, animateEnemyStagger, animateEnemyBlock } from './enemy_motion.js';
 import { nextTaskOptions as nextTaskIndices } from './task_flow.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { createPostFX, detectQualityTier } from './postfx.js';
 
 /* ============================================================
  * 《熬过值班》 V2 —— 夜班护士生存动作游戏（Web 3D）
@@ -182,7 +184,7 @@ function angleDiff(a, b) {
 const geoCache = new Map();
 function G(key, make) { if (!geoCache.has(key)) geoCache.set(key, make()); return geoCache.get(key); }
 function M(c, opt = {}) {
-  return new THREE.MeshStandardMaterial(Object.assign({ color: c, roughness: 0.82, metalness: 0.04 }, opt));
+  return new THREE.MeshStandardMaterial(Object.assign({ color: c, roughness: 0.82, metalness: 0.04, envMapIntensity: 0.42 }, opt));
 }
 
 /* ---------------- 程序化纹理 ---------------- */
@@ -350,8 +352,34 @@ function makeReliefTexture(kind) {
   t.anisotropy = 4;
   return t;
 }
+function makeFloorRoughTexture() {
+  // 地面粗糙度贴图：瓷砖之间光泽不同，拖痕/水渍处更光滑，让环境反射有变化
+  const c = cv(256, 256), x = c.getContext('2d');
+  x.fillStyle = '#9a9a9a'; x.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+    const v = 120 + randInt(-22, 34);
+    x.fillStyle = `rgb(${v},${v},${v})`;
+    x.fillRect(i * 64, j * 64, 64, 64);
+  }
+  for (let i = 0; i < 7; i++) {
+    const gx = rand(0, 256), gy = rand(0, 256), gr = rand(26, 70);
+    const g = x.createRadialGradient(gx, gy, 2, gx, gy, gr);
+    g.addColorStop(0, 'rgba(70,70,70,0.55)'); g.addColorStop(1, 'rgba(70,70,70,0)');
+    x.fillStyle = g; x.fillRect(0, 0, 256, 256);
+  }
+  x.strokeStyle = '#d8d8d8'; x.lineWidth = 3;
+  for (let i = 0; i <= 4; i++) {
+    x.beginPath(); x.moveTo(i * 64, 0); x.lineTo(i * 64, 256); x.stroke();
+    x.beginPath(); x.moveTo(0, i * 64); x.lineTo(256, i * 64); x.stroke();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 4;
+  return t;
+}
 const TEX = {
   floor: makeFloorTexture(), wall: makeWallTexture(), ceil: makeCeilTexture(),
+  floorRough: makeFloorRoughTexture(),
   floorRelief: makeReliefTexture('tile'), fabricRelief: makeReliefTexture('fabric'),
   soft: makeSoftTex(), star: makeStarSpriteTex(), heart: makeHeartTex(),
   ecg: makeEcgTexture(),
@@ -366,6 +394,7 @@ TEX.floor.wrapS = TEX.floor.wrapT = THREE.RepeatWrapping; TEX.floor.repeat.set(3
 TEX.wall.wrapS = TEX.wall.wrapT = THREE.RepeatWrapping; TEX.wall.repeat.set(14, 1);
 TEX.ceil.wrapS = TEX.ceil.wrapT = THREE.RepeatWrapping; TEX.ceil.repeat.set(4, 22);
 TEX.floorRelief.repeat.copy(TEX.floor.repeat);
+TEX.floorRough.repeat.copy(TEX.floor.repeat);
 
 function makeTextTexture(text, opt = {}) {
   const { w = 512, h = 128, bg = null, color = '#2e7d54', font = 'bold 64px "Microsoft YaHei", sans-serif', border = null } = opt;
@@ -526,35 +555,46 @@ const FORCE_TOUCH = new URLSearchParams(location.search).has('touch'); // ?touch
 const isTouch = FORCE_TOUCH || ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
 if (isTouch) document.body.classList.add('touch');
 const LOW_SPEC = new URLSearchParams(location.search).has('low'); // ?low 低配测试模式
+const QUALITY_PARAM = new URLSearchParams(location.search).get('quality'); // ?quality=high|medium|low 手动指定画质档
 const canvas = document.getElementById('gl');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: !LOW_SPEC });
 renderer.setPixelRatio(LOW_SPEC ? 0.55 : Math.min(window.devicePixelRatio, isTouch ? 1.5 : 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.32;
+renderer.toneMappingExposure = 1.06;
 renderer.shadowMap.enabled = !LOW_SPEC;
-renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xdde4e0);
 scene.fog = new THREE.Fog(0xdde4e0, 20, 60);
 
+// 室内环境反射贴图（PMREM）：金属、玻璃和地面能反射环境高光
+try {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  pmrem.dispose();
+} catch (e) { console.warn('环境反射贴图不可用，继续使用普通光照。', e); }
+
 const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.1, 120);
 camera.position.set(0, 2.2, 3);
 
+let postfx = null;
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
+  if (postfx) postfx.setSize(window.innerWidth, window.innerHeight);
 });
 
 /* 灯光 */
-const hemi = new THREE.HemisphereLight(0xffffff, 0x9aa39a, 0.85);
+const hemi = new THREE.HemisphereLight(0xffffff, 0x9aa39a, 0.62);
 scene.add(hemi);
-const dirLight = new THREE.DirectionalLight(0xfff6e8, 1.75);
+const dirLight = new THREE.DirectionalLight(0xfff6e8, 1.42);
 dirLight.castShadow = true;
-dirLight.shadow.mapSize.set(1536, 1536);
+dirLight.shadow.mapSize.set(2048, 2048);
+dirLight.shadow.radius = 2.2;
 dirLight.shadow.camera.left = -12; dirLight.shadow.camera.right = 12;
 dirLight.shadow.camera.top = 12; dirLight.shadow.camera.bottom = -12;
 dirLight.shadow.camera.near = 2; dirLight.shadow.camera.far = 45;
@@ -564,6 +604,14 @@ scene.add(dirLight.target);
 const corridorLight = new THREE.PointLight(0xfff2df, 60, 52, 1.4); corridorLight.position.set(0, 2.85, 0); scene.add(corridorLight);
 const corridorLight2 = new THREE.PointLight(0xfff2df, 42, 40, 1.4); corridorLight2.position.set(0, 2.85, -8); scene.add(corridorLight2);
 const emergencyLight = new THREE.PointLight(0xff2211, 0, 55, 1.5); emergencyLight.position.set(0, 2.9, 0); scene.add(emergencyLight);
+
+/* 后处理管线：GTAO / 泛光 / 调色（低配或软件渲染时自动降档） */
+try {
+  postfx = createPostFX(renderer, scene, camera, { quality: QUALITY_PARAM || detectQualityTier(renderer, LOW_SPEC, isTouch) });
+} catch (e) {
+  console.warn('后处理不可用，使用基础渲染。', e);
+  postfx = null;
+}
 
 /* ---------------- 医院环境 ---------------- */
 const world = new THREE.Group();
@@ -992,7 +1040,7 @@ function updateGearHUD() {
 }
 
 function buildEnvironment() {
-  const floorMat = M(0xffffff, { map: TEX.floor, roughness: 0.48, metalness: 0.02, bumpMap: TEX.floorRelief, bumpScale: 0.014 });
+  const floorMat = M(0xffffff, { map: TEX.floor, roughness: 0.62, metalness: 0.0, roughnessMap: TEX.floorRough, bumpMap: TEX.floorRelief, bumpScale: 0.014, envMapIntensity: 0.55 });
   const ceilMat  = M(0xffffff, { map: TEX.ceil });
   const wallMat  = M(0xffffff, { map: TEX.wall, roughness: 0.9, bumpMap: TEX.wall, bumpScale: 0.008 });
   const endMat   = M(0xe0e4dc, { roughness: 0.9 });
@@ -1452,14 +1500,14 @@ function buildEnvironment() {
   // ---- 天花板荧光灯 + 通风口 ----
   for (let z = -CORRIDOR_HALF_L + 5; z < CORRIDOR_HALF_L; z += 5.6) {
     box(0.72, 0.09, 2.48, 0x9da9a6, 0, WALL_H - 0.08, z, world, { roughness: 0.62, metalness: 0.12 });
-    const fix = box(0.52, 0.025, 2.12, 0xffffff, 0, WALL_H - 0.145, z, world, { emissive: 0xfffbee, emissiveIntensity: 0.82 });
+    const fix = box(0.52, 0.025, 2.12, 0xffffff, 0, WALL_H - 0.145, z, world, { emissive: 0xfffbee, emissiveIntensity: 1.55 });
     lightFixtures.push(fix);
   }
   for (const corridor of CROSS_CORRIDORS) {
     for (let x = -corridor.halfLength + 4; x < corridor.halfLength; x += 5.6) {
       if (Math.abs(x) < CORRIDOR_HALF_W + 0.6) continue;
       box(2.48, 0.09, 0.72, 0x9da9a6, x, WALL_H - 0.08, corridor.z, world, { roughness: 0.62, metalness: 0.12 });
-      const fix = box(2.12, 0.025, 0.52, 0xffffff, x, WALL_H - 0.145, corridor.z, world, { emissive: 0xfffbee, emissiveIntensity: 0.82 });
+      const fix = box(2.12, 0.025, 0.52, 0xffffff, x, WALL_H - 0.145, corridor.z, world, { emissive: 0xfffbee, emissiveIntensity: 1.55 });
       lightFixtures.push(fix);
     }
   }
@@ -4758,7 +4806,7 @@ function setEmergencyLights(on) {
   for (const f of lightFixtures) {
     f.material = f.material.clone();
     f.material.emissive.setHex(on ? 0xff2211 : 0xfffbee);
-    f.material.emissiveIntensity = on ? 0.9 : 0.75;
+    f.material.emissiveIntensity = on ? 1.3 : 1.55;
     f.material.color.setHex(on ? 0x552222 : 0xffffff);
   }
 }
@@ -5122,6 +5170,7 @@ function updatePerf(rawDt) {
     const fps = perf.frames / perf.t;
     if (fps < 30) {
       perf.degraded = true;
+      if (postfx) postfx.degrade();
       dirLight.castShadow = false;
       renderer.shadowMap.enabled = false;
       hemi.intensity = 1.05;
@@ -5366,7 +5415,17 @@ function loop() {
 
   for (const rig of nurseModelRigs) rig.modelMixer.update(rawDt);
 
-  renderer.render(scene, camera);
+  if (postfx) {
+    // 受击红边 / 警报红氛围 / 怒气色散，由后处理调色管线统一叠加
+    postfx.setMood({
+      hurt: Math.min(1, parseFloat(ui.vignette.style.opacity || 0) / 0.65),
+      emergency: emergencyLight.intensity > 1 ? 1 : 0,
+      rage: player.rage / 100,
+    });
+    postfx.render(rawDt);
+  } else {
+    renderer.render(scene, camera);
+  }
 }
 
 /* ---------------- 启动 ---------------- */

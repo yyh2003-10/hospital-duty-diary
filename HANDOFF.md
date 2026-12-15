@@ -347,3 +347,27 @@
 | `HANDOFF.md` | 修正主线状态、模块职责和最新构建指标 |
 
 **最终验证**：`node tools/check-all.mjs` 的 10 项检查全部通过；`npm run build` 成功，`dist/index.html` 799.66 kB（gzip 229.42 kB）；`git diff --check` 通过。浏览器冒烟包含开始游戏、移动、攻击、页面错误和控制台错误检查。未覆盖真实手机帧率、声音听感和完整任务分支的人工试玩。
+
+## 二十三、画面接近 GTA5 的分阶段升级计划（2026-12-15 启动）
+
+目标：画面质感向 GTA5 靠拢（电影化光照、环境遮蔽、反射、调色、细节密度），同时玩法逐步多样化；每个大阶段完成后提交并推送 `main`，由 GitHub Pages 自动发布。第一阶段每条路线执行：改代码 → `node tools/check-all.mjs` → `npm run build` → 浏览器截图检查 → 提交推送。
+
+| 阶段 | 状态 | 内容 | 验收 |
+|---|---|---|---|
+| A1. 渲染管线底座 | ✅ 完成 | 后处理（GTAO 环境光遮蔽 + 泛光 + ACES 输出 + 自定义调色：暗角/颗粒/分离色调/色散/受击红边/警报红氛围/怒气色散）；PMREM 室内环境反射；柔和阴影 2048；地面粗糙度贴图；灯管自发光提升；exposure 1.06 控制高光溢出；三档画质 + 低帧率自动降级 | 高/低画质均可运行、无页面错误、原有检查全过 |
+| A2. 场景美术与氛围 | ⬜ 下一步 | 更多法线/污渍/告示贴图，房间分区灯光，窗光/昼夜与天气光照变化，走廊与房间细节密度 | 各房间观感有层次，不靠纯白墙面 |
+| A3. 角色与动作质感 | ⬜ 待做 | 更高精度角色模型与服装，闪避/投掷/处决/互动动画，命中停顿与镜头反馈加强 | 战斗动作连贯有重量 |
+| B1. 玩法多样性 | ⬜ 待做 | 支线任务与随机事件组合、安保/通缉反馈、物品组合与简化背包、推车玩法、挑战目标 | 第二局有新目标与新变体 |
+| B2. 声音与音乐 | ⬜ 待做 | 空间音效、环境底噪、动态战斗音乐 | 可听辨方向与节奏 |
+| B3. 轻量存档与触屏打磨 | ⬜ 待做 | 本地存档、真机帧率与触控验收 | 真机可稳定游玩 |
+
+### 阶段 A1 改动清单（渲染管线底座）
+
+| 文件 | 变更 |
+|---|---|
+| `src/postfx.js`（新增） | `createPostFX` / `detectQualityTier`：EffectComposer 管线 RenderPass → GTAO → OutputPass（ACES+sRGB）→ UnrealBloom（阈值 0.965，仅纯白高光轻微泛光）→ Grade 着色器（锐化/饱和度/对比/冷暖分离色调/警报红/受击红边/暗角/胶片颗粒/径向色散，色散随怒气与受击加强）；high=GTAO+Bloom+MSAA4，medium=Bloom，low=仅调色；软件渲染（SwiftShader）与 `?low` 自动 low 档；`?quality=high|medium|low` 可手动指定；`degrade()` 在低帧率时关闭 AO/Bloom |
+| `src/main.js` | 渲染器改 PCFSoftShadowMap、阴影贴图 2048、曝光 1.32→1.06；导入 RoomEnvironment 并用 PMREM 生成 `scene.environment`；`M()` 默认 `envMapIntensity 0.42`；新增地面粗糙度贴图 `makeFloorRoughTexture`（瓷砖光泽差异 + 拖痕）并接入 `floorMat`；天花板灯管自发光 0.82→1.55；hemi 0.85→0.62、dirLight 1.75→1.42；resize 同步后处理尺寸；主循环改走 `postfx.setMood + postfx.render`（无 postfx 回退 `renderer.render`）；`updatePerf` 低帧率同时调用 `postfx.degrade()` |
+| `tools/check-visual.mjs`（新增） | 31 项：管线组成、三档画质、降级、main 接线、环境反射、阴影、地面粗糙度、灯管自发光、回退渲染 |
+| `tools/check-all.mjs` | 纳入 `check-visual.mjs` |
+
+**验证**：`node tools/check-all.mjs` 11 套检查全过（原始逻辑保留率 99.1%，2486/2509，含 Chrome 冒烟）；`npm run build` 成功；`git diff --check` 通过；无头 Chrome 分别以 `?low` 与 `?quality=high` 截图对比，high 档有 AO 接触阴影、暗角和更深的色调且不再过曝（曾因泛光在线性 HDR 下阈值过低导致整屏发白，已将泛光移到色调映射之后并将阈值提到 0.965）。未做：真实 GPU/手机帧率与观感验收，`medium` 档实际设备验证。
