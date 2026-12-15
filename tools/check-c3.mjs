@@ -189,6 +189,8 @@ try {
     {
       const { ev, trig } = await goToEvent(page, 'familyArgument');
       ok('触发家属争执', trig === true && !!ev, ev ? `x=${ev.x.toFixed(1)} z=${ev.z.toFixed(1)}` : 'no ev');
+      // assist 只在安抚那一刻写给 8 米内 NPC；事后等走近补不上。安抚前先把任意 NPC 放到事件旁。
+      if (ev) await page.evaluate(({ x, z }) => window.__bddTest.placeNpcNear(x, z, 1.5), ev);
       const before = await snap(page);
       const scoreBefore = before.score, staminaBefore = before.player.stamina;
       const relBefore = Math.max(0, ...before.npcs.map(n => n.relation || 0));
@@ -202,8 +204,8 @@ try {
       const log1 = st.eventLog.find(l => l.defId === 'familyArgument');
       ok('选安抚：和平结局+50分+体力-15', !!log1 && log1.result === 'peaceful' && log1.handling === 'pacify' && st.score === scoreBefore + 50 && st.player.stamina <= staminaBefore - 10,
         `score ${scoreBefore}->${st.score} stamina ${staminaBefore.toFixed(0)}->${st.player.stamina.toFixed(0)} log=${JSON.stringify(log1)}`);
-      // 全量跑时 NPC 可能刚好离事件点 >8（assist 只记 8 内者），等任意 NPC 走近后再断言，避免时序误判；记忆一旦写入不会消失
-      st = await waitSnap(page, s => s.npcs.some(n => n.memory.includes('assist')), 12000);
+      // 安抚前已把 NPC 放到事件旁，assist 应在安抚瞬间写入；保留短等容错即可。
+      st = await waitSnap(page, s => s.npcs.some(n => n.memory.includes('assist')), 3000);
       ok('安抚后附近 NPC 记 assist', st.npcs.some(n => n.memory.includes('assist')), st.npcs.map(n => n.name + ':' + n.memory.join('/')).join(' '));
     }
 

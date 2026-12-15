@@ -648,6 +648,6 @@
 
 **过程问题（已修）**：批量加 tier 时把 `// E5` 注释误插进参数中间，`node --check` 立刻报错，已删掉误插注释、恢复语法后才继续。实测运行时计数：skin 60、metal 53、matte 12、glossy 1、plastic 2（同一材质工厂被多角色复用，计数高于源码处数，正常）。
 
-**验证**：`node tools/check-e5.mjs` 全部通过。 首推后 Pages CI 的 `check-b1` 再次时序误判（`spawned=6 alive=8 before=3`，刷怪后 1 人被旧场敌人碰死）；已把 alive 断言放宽到 `>=before+5`（spawned 仍须 ==6），本地复跑通过后重新推送部署。全量结果见提交记录（`check-all` 24 套、`npm run build`、`git diff --check`）。
+**验证**：`node tools/check-e5.mjs` 全部通过。 首推后 Pages CI 的 `check-b1` 再次时序误判（`spawned=6 alive=8 before=3`，刷怪后 1 人被旧场敌人碰死）；已把 alive 断言放宽到 `>=before+5`（spawned 仍须 ==6），本地复跑通过后重新推送部署。重部署时 check-c3 的 assist 断言又在 CI 失败：assist 只在安抚瞬间写给事件点 8 米内的 NPC，事后等 NPC 走近不会补写（旧改法无效）；已新增测试辅助 placeNpcNear，安抚前先把 NPC 放到事件旁，本地复跑通过。全量结果见提交记录（`check-all` 24 套、`npm run build`、`git diff --check`）。
 
 **未验证**：五档数值更适合真机/真实 GPU 看图微调（本轮只有无头截图取证）；其余未点名材质（家具木纹、纸面海报、玻璃等）仍是默认档，逐类迁移可继续；真机帧率未验。

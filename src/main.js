@@ -6537,9 +6537,16 @@ if (new URLSearchParams(window.location.search).get('test') === '1') {
       player.pos.set(x, 0, z);
       if (Number.isFinite(yaw)) { player.yaw = yaw; camYaw = yaw; }
     },
-    setPlayerStats(stats) {
+        setPlayerStats(stats) {
       if (!stats) return;
       for (const k of ['hp', 'stamina', 'energyT', 'rage', 'stunT']) if (Number.isFinite(stats[k])) player[k] = stats[k];
+    },
+    placeNpcNear(x, z, dist = 1.5) { // E5修复：把最近的非倒地NPC放到指定点旁，供事件记忆断言
+      let best = null, bd = Infinity;
+      for (const n of ambientNpcs) { if (n.downT > 0) continue; const d = n.pos.distanceTo(new THREE.Vector3(x, 0, z)); if (d < bd) { bd = d; best = n; } }
+      if (!best) return false;
+      best.pos.set(x + dist, 0, z + dist * 0.5);
+      return true;
     },
     placeAtEnemy(id) {
       const e = enemies.find(en => en.id === id && !en.dead);
