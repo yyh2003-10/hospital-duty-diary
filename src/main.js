@@ -200,8 +200,10 @@ const MAT_TIERS = {
   skin: { roughness: 0.62, metalness: 0.0, envMapIntensity: 0.38 },
   plastic: { roughness: 0.55, metalness: 0.02, envMapIntensity: 0.5 },
 };
+const MAT_TIER_COUNT = { glossy: 0, metal: 0, matte: 0, skin: 0, plastic: 0 }; // E5 迁移计数（快照暴露）
 function M(c, opt = {}) {
   const tier = opt.tier ? MAT_TIERS[opt.tier] : null;
+  if (tier) MAT_TIER_COUNT[opt.tier] = (MAT_TIER_COUNT[opt.tier] || 0) + 1;
   if (opt.tier) delete opt.tier;
   return new THREE.MeshStandardMaterial(Object.assign({ color: c, roughness: 0.82, metalness: 0.04, envMapIntensity: 0.42 }, tier || {}, opt));
 }
@@ -837,7 +839,7 @@ function buildItemMesh(def) {
     case 'coffee': {
       // B1：值班咖啡（一次性外带杯，套着棕色杯套）
       mesh = new THREE.Group();
-      const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.042, 0.13, 12), M(0xf2efe6, { roughness: 0.65 }));
+      const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.042, 0.13, 12), M(0xf2efe6, { tier: 'plastic', roughness: 0.65 })); // E5
       cup.position.y = 0.065; cup.castShadow = true; mesh.add(cup);
       const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.05, 0.055, 12), M(def.color, { roughness: 0.8 }));
       sleeve.position.y = 0.07; mesh.add(sleeve);
@@ -851,7 +853,7 @@ function buildItemMesh(def) {
       barrel.position.y = 0.02; mesh.add(barrel);
       const liquid = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.07, 8), M(0x7fc8e8, { roughness: 0.2 }));
       liquid.position.y = -0.01; mesh.add(liquid);
-      const needle = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.0015, 0.1, 6), M(0xb9c4cc, { metalness: 0.85, roughness: 0.3 }));
+      const needle = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.0015, 0.1, 6), M(0xb9c4cc, { tier: 'metal', metalness: 0.85, roughness: 0.3 }));
       needle.position.y = -0.11; mesh.add(needle);
       const plunger = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.08, 6), M(0xd8dce2));
       plunger.position.y = 0.13; mesh.add(plunger);
@@ -861,16 +863,16 @@ function buildItemMesh(def) {
     }
     case 'scalpel': {
       mesh = new THREE.Group();
-      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.12, 0.012), M(0x9aabb8, { metalness: 0.7, roughness: 0.35 }));
+      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.12, 0.012), M(0x9aabb8, { tier: 'metal', metalness: 0.7, roughness: 0.35 }));
       handle.position.y = -0.03; mesh.add(handle);
-      const blade = new THREE.Mesh(new THREE.ConeGeometry(0.016, 0.09, 6), M(0xe4ecf2, { metalness: 0.9, roughness: 0.18 }));
+      const blade = new THREE.Mesh(new THREE.ConeGeometry(0.016, 0.09, 6), M(0xe4ecf2, { tier: 'metal', metalness: 0.9, roughness: 0.18 }));
       blade.scale.z = 0.35; blade.position.y = 0.075; mesh.add(blade);
       break;
     }
     case 'forceps': {
       mesh = new THREE.Group();
       for (const sx of [-0.012, 0.012]) {
-        const arm = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.2, 0.006), M(0xb9c4cc, { metalness: 0.8, roughness: 0.3 }));
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.2, 0.006), M(0xb9c4cc, { tier: 'metal', metalness: 0.8, roughness: 0.3 }));
         arm.position.set(sx, 0, 0); arm.rotation.z = sx > 0 ? -0.06 : 0.06; mesh.add(arm);
       }
       break;
@@ -896,7 +898,7 @@ function buildItemMesh(def) {
       mesh = new THREE.Group();
       const body = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.16, 0.11), M(0xf2c230, { roughness: 0.45 }));
       body.position.y = 0.02; mesh.add(body);
-      const plate = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.1, 0.02), M(0xd8dce2, { metalness: 0.85, roughness: 0.25 }));
+      const plate = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.1, 0.02), M(0xd8dce2, { tier: 'metal', metalness: 0.85, roughness: 0.25 }));
       plate.position.set(0, 0.02, 0.065); mesh.add(plate);
       const handle = new THREE.Mesh(new THREE.TorusGeometry(0.055, 0.016, 8, 14, Math.PI), M(0x3a4a55));
       handle.position.y = 0.1; mesh.add(handle);
@@ -921,7 +923,7 @@ function buildItemMesh(def) {
       thumb.position.y = 0.62; mesh.add(thumb);
       const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.03, 0.09, 10), M(0xc6d2da, { metalness: 0.5, roughness: 0.3 }));
       hub.position.y = -0.27; mesh.add(hub);
-      const needle = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.003, 0.42, 8), M(0xdbe4ea, { metalness: 0.95, roughness: 0.12 }));
+      const needle = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.003, 0.42, 8), M(0xdbe4ea, { tier: 'metal', metalness: 0.95, roughness: 0.12 }));
       needle.position.y = -0.5; mesh.add(needle);
       break;
     }
@@ -1430,9 +1432,9 @@ function updateGearHUD() {
 }
 
 function buildEnvironment() {
-  const floorMat = M(0xffffff, { map: TEX.floor, roughness: 0.62, metalness: 0.0, roughnessMap: TEX.floorRough, bumpMap: TEX.floorRelief, bumpScale: 0.014, envMapIntensity: 0.55 });
-  const ceilMat  = M(0xffffff, { map: TEX.ceil });
-  const wallMat  = M(0xffffff, { map: TEX.wall, roughness: 0.9, bumpMap: TEX.wall, bumpScale: 0.008 });
+  const floorMat = M(0xffffff, { tier: 'glossy', map: TEX.floor, roughness: 0.62, metalness: 0.0, roughnessMap: TEX.floorRough, bumpMap: TEX.floorRelief, bumpScale: 0.014, envMapIntensity: 0.55 });
+  const ceilMat  = M(0xffffff, { tier: 'matte', map: TEX.ceil }); // E5
+  const wallMat  = M(0xffffff, { tier: 'matte', map: TEX.wall, roughness: 0.9, bumpMap: TEX.wall, bumpScale: 0.008 });
   const endMat   = M(0xe0e4dc, { roughness: 0.9 });
   const wallPanelMat = M(0xd2dfd8, { roughness: 0.82 });
   const wallRailMat = M(0x54877e, { roughness: 0.62, metalness: 0.08 });
@@ -1441,7 +1443,7 @@ function buildEnvironment() {
   // 小型场景组件：只补视觉信息，位置避开导航矩形和门洞碰撞。
   function addIVStand(parent, x, z, accent = 0x6fa9b4) {
     const g = new THREE.Group();
-    const metal = M(0x9da9a6, { metalness: 0.68, roughness: 0.34 });
+    const metal = M(0x9da9a6, { tier: 'metal', metalness: 0.68, roughness: 0.34 });
     const base = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.19, 0.035, 12), metal);
     base.position.y = 0.04; g.add(base);
     for (const a of [0, Math.PI / 2, Math.PI, Math.PI * 1.5]) {
@@ -1630,7 +1632,7 @@ function buildEnvironment() {
       box(1.5, 0.22, 2.25, 0xf7f6f0, 0, 0.72, 0.08, bed);
       // 床单、枕头和折叠毯分层铺设，轮廓贴着床垫而不悬空
       box(1.43, 0.035, 2.12, 0xfafbf7, 0, 0.842, 0.08, bed);
-      const pillowMat = M(0xffffff, { roughness: 0.96, bumpMap: TEX.fabricRelief, bumpScale: 0.006 });
+      const pillowMat = M(0xffffff, { tier: 'matte', roughness: 0.96, bumpMap: TEX.fabricRelief, bumpScale: 0.006 });
       const pillow = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 10), pillowMat);
       pillow.scale.set(0.36, 0.065, 0.235);
       pillow.position.set(0, 0.895, -0.76);
@@ -1793,7 +1795,7 @@ function buildEnvironment() {
       if (!roomEntrance) {
         box(0.14, 2.2, 1.2, 0xd7ddd4, side * (CORRIDOR_HALF_W - 0.17), 1.1, z);
         box(0.18, 0.5, 0.5, 0xbcd8d4, side * (CORRIDOR_HALF_W - 0.14), 1.5, z);
-        const knob = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 8), M(0x8a929a, { metalness: 0.6, roughness: 0.35 }));
+        const knob = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 8), M(0x8a929a, { tier: 'metal', metalness: 0.6, roughness: 0.35 }));
         knob.position.set(side * (CORRIDOR_HALF_W - 0.28), 1.05, z + 0.42); world.add(knob);
       }
       const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.3), new THREE.MeshBasicMaterial({ map: makeDoorNumTexture(roomNum + (side > 0 ? 1 : 0)) }));
@@ -1846,7 +1848,7 @@ function buildEnvironment() {
     const wheel = new THREE.Group();
     const tire = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.03, 8, 22), M(0x2c3036, { roughness: 0.9 })); wheel.add(tire);
     for (let i = 0; i < 6; i++) { const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.6, 0.015), wheelMat); spoke.rotation.z = i / 6 * Math.PI; wheel.add(spoke); }
-    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.05, 8), M(0xc8ccd0, { metalness: 0.8, roughness: 0.3 })); hub.rotation.z = Math.PI / 2; wheel.add(hub);
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.05, 8), M(0xc8ccd0, { tier: 'metal', metalness: 0.8, roughness: 0.3 })); hub.rotation.z = Math.PI / 2; wheel.add(hub);
     wheel.position.set(side * 0.3, 0.33, 0); wheel.rotation.y = Math.PI / 2; wheel.castShadow = false; wc.add(wheel);
   }
   box(0.55, 0.06, 0.5, 0x4a6a8a, 0, 0.5, 0, wc);
@@ -1934,7 +1936,7 @@ function buildEnvironment() {
     for (const zz of [CORRIDOR_HALF_L - 0.2, -CORRIDOR_HALF_L + 0.2]) {
       box(1.66, 2.15, 0.12, 0x7a8894, dx, 1.08, zz);
       box(1.2, 0.5, 0.14, 0xbcd8e8, dx, 1.7, zz);
-      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.3, 8), M(0xc8ccd0, { metalness: 0.8, roughness: 0.3 }));
+      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.3, 8), M(0xc8ccd0, { tier: 'metal', metalness: 0.8, roughness: 0.3 }));
       bar.rotation.z = Math.PI / 2; bar.position.set(dx, 1.0, zz + (zz > 0 ? -0.1 : 0.1)); bar.castShadow = false; world.add(bar);
     }
   }
@@ -1969,7 +1971,7 @@ function buildEnvironment() {
     const pen = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.13, 5), M([0xc23b2e, 0x3a7fb0, 0x2e7d54][i]));
     pen.position.set(-3.42 + (i - 1) * 0.02, 1.29, CZ - 1.1); pen.rotation.z = rand(-0.2, 0.2); station.add(pen);
   }
-  const monStand = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.5, 6), M(0x555f66, { metalness: 0.6, roughness: 0.4 }));
+  const monStand = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.5, 6), M(0x555f66, { tier: 'metal', metalness: 0.6, roughness: 0.4 }));
   monStand.position.set(-3.35, 1.32, CZ + 0.6); station.add(monStand);
   const monBody = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.36, 0.16), M(0x22262c));
   monBody.position.set(-3.35, 1.75, CZ + 0.6); monBody.rotation.y = 0.5; monBody.castShadow = false; station.add(monBody);
@@ -2261,7 +2263,7 @@ const SKINS = [0xf5d0aa, 0xf0c8a2, 0xe8bc92, 0xfad8b8];
 
 function makeFace(headG, opt) {
   if (opt.refined) return makeFaceRefined(headG, opt);
-  const skin = M(opt.skin);
+  const skin = M(opt.skin, { tier: 'skin' });
   const F = {};
   // 眼睛（眼白 + 虹膜 + 高光）
   for (const side of [-1, 1]) {
@@ -2341,7 +2343,7 @@ function makeFace(headG, opt) {
 
 /* 主角护士的精细脸部：更接近真人的五官比例与结构 */
 function makeFaceRefined(headG, opt) {
-  const skinMat = M(opt.skin, { roughness: 0.6 });
+  const skinMat = M(opt.skin, { tier: 'skin', roughness: 0.6 });
   const F = {};
   const irisMat = M(0x4a3a2e, { roughness: 0.35 });
   for (const side of [-1, 1]) {
@@ -2669,8 +2671,8 @@ function buildCharacter(role) {
 
   if (isNurse) {
     if (isPlayerNurse) {
-      const scrub = M(0xf3f5f1, { roughness: 0.86, bumpMap: TEX.fabricRelief, bumpScale: 0.012 });
-      const scrubLight = M(0xffffff, { roughness: 0.8, bumpMap: TEX.fabricRelief, bumpScale: 0.008 });
+      const scrub = M(0xf3f5f1, { tier: 'matte', roughness: 0.86, bumpMap: TEX.fabricRelief, bumpScale: 0.012 });
+      const scrubLight = M(0xffffff, { tier: 'matte', roughness: 0.8, bumpMap: TEX.fabricRelief, bumpScale: 0.008 });
       const piping = M(0x9bc8c8, { roughness: 0.62 });
       const darkTrim = M(0x3a8793, { roughness: 0.68 });
       rig.mats.push(scrub, scrubLight);
@@ -2896,7 +2898,7 @@ function buildCharacter(role) {
       belt.rotation.x = Math.PI / 2;
       belt.scale.z = 0.76;
       upper.add(belt);
-      const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.045, 0.018), M(0xb18b4b, { metalness: 0.62, roughness: 0.38 }));
+      const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.045, 0.018), M(0xb18b4b, { tier: 'metal', metalness: 0.62, roughness: 0.38 }));
       buckle.position.set(0, -0.055, 0.155);
       upper.add(buckle);
     }
@@ -2921,7 +2923,7 @@ function buildCharacter(role) {
       belt.rotation.x = Math.PI / 2 + 0.15;
       belt.scale.set(1.05, 1, 0.8);
       upper.add(belt);
-      const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.045, 0.02), M(0xd8b04a, { metalness: 0.7, roughness: 0.3 }));
+      const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.045, 0.02), M(0xd8b04a, { tier: 'metal', metalness: 0.7, roughness: 0.3 }));
       buckle.position.set(0, -0.04, 0.22);
       upper.add(buckle);
     }
@@ -2963,25 +2965,25 @@ function buildCharacter(role) {
     forearm.position.y = -0.11;
     forearm.castShadow = true;
     elbow.add(forearm);
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), M(skin));
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), M(skin, { tier: 'skin' }));
     hand.position.y = -0.23;
     hand.scale.set(isPlayerNurse ? 0.75 : 0.85, isPlayerNurse ? 1.0 : 1.1, isPlayerNurse ? 0.62 : 0.75);
     hand.castShadow = true;
     elbow.add(hand);
     if (isPlayerNurse) {
       // 手掌、四指与拇指，让手的轮廓更像真人
-      const palm = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.075, 0.038), M(skin, { roughness: 0.66 }));
+      const palm = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.075, 0.038), M(skin, { tier: 'skin', roughness: 0.66 }));
       palm.position.set(0, -0.278, 0.008);
       palm.rotation.x = -0.06;
       elbow.add(palm);
       for (let f = 0; f < 4; f++) {
         const long = f === 1 || f === 2;
-        const finger = new THREE.Mesh(new THREE.CapsuleGeometry(0.0105, long ? 0.045 : 0.036, 3, 6), M(skin, { roughness: 0.66 }));
+        const finger = new THREE.Mesh(new THREE.CapsuleGeometry(0.0105, long ? 0.045 : 0.036, 3, 6), M(skin, { tier: 'skin', roughness: 0.66 }));
         finger.position.set((f - 1.5) * 0.019, long ? -0.324 : -0.318, 0.006);
         finger.rotation.x = -0.12;
         elbow.add(finger);
       }
-      const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.013, 0.032, 3, 6), M(skin, { roughness: 0.66 }));
+      const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.013, 0.032, 3, 6), M(skin, { tier: 'skin', roughness: 0.66 }));
       thumb.position.set(side * -0.044, -0.262, 0.016);
       thumb.rotation.z = side * 0.7;
       elbow.add(thumb);
@@ -3003,15 +3005,15 @@ function buildCharacter(role) {
   headG.position.y = isPlayerNurse ? 0.70 : 0.72;   // 主角头略小、脖子更短，接近真人比例
   upper.add(headG);
   rig.head = headG;
-  const headMat = M(skin, { roughness: 0.62 });
+  const headMat = M(skin, { tier: 'skin', roughness: 0.62 });
   rig.mats.push(headMat);
   // 脖子：主角使用更细更短的颈部，避免卡通长颈
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(isPlayerNurse ? 0.048 : 0.062, isPlayerNurse ? 0.068 : 0.08, isPlayerNurse ? 0.22 : 0.38, isPlayerNurse ? 16 : 12), M(skin, { roughness: 0.65 }));
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(isPlayerNurse ? 0.048 : 0.062, isPlayerNurse ? 0.068 : 0.08, isPlayerNurse ? 0.22 : 0.38, isPlayerNurse ? 16 : 12), M(skin, { tier: 'skin', roughness: 0.65 }));
   neck.position.y = isPlayerNurse ? -0.152 : -0.18;
   neck.castShadow = true;
   headG.add(neck);
   // 锁骨过渡：填补脖根与肩之间的断层
-  const clavicle = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 8), M(skin, { roughness: 0.66 }));
+  const clavicle = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 8), M(skin, { tier: 'skin', roughness: 0.66 }));
   clavicle.position.y = isPlayerNurse ? -0.245 : -0.31;
   clavicle.scale.set(isPlayerNurse ? 1.4 : 1.15, isPlayerNurse ? 0.32 : 0.5, isPlayerNurse ? 0.8 : 0.72);
   clavicle.castShadow = true;
@@ -3101,11 +3103,11 @@ function buildCharacter(role) {
       tube.rotation.z = sg * 0.16;
       tube.rotation.x = -0.13;
       steth.add(tube);
-      const ear = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 8), M(0xc8ccd0, { metalness: 0.6, roughness: 0.3 }));
+      const ear = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 8), M(0xc8ccd0, { tier: 'metal', metalness: 0.6, roughness: 0.3 }));
       ear.position.set(sg * 0.03, 0.375, 0.062);
       steth.add(ear);
     }
-    const chestPiece = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.012, 14), M(0xb8c0c6, { metalness: 0.7, roughness: 0.3 }));
+    const chestPiece = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.012, 14), M(0xb8c0c6, { tier: 'metal', metalness: 0.7, roughness: 0.3 }));
     chestPiece.rotation.x = Math.PI / 2;
     chestPiece.position.set(0.065, 0.05, 0.168);
     steth.add(chestPiece);
@@ -3190,7 +3192,7 @@ function buildCharacter(role) {
       earTip.position.set(side * 0.082, 0.405, rig.scrubSurface.frontZ(side * 0.082, 0.405, 0.014));
       upper.add(earTip);
     }
-    const diaphragm = new THREE.Mesh(new THREE.CylinderGeometry(0.033, 0.033, 0.014, 14), M(0xbac8c9, { metalness: 0.68, roughness: 0.28 }));
+    const diaphragm = new THREE.Mesh(new THREE.CylinderGeometry(0.033, 0.033, 0.014, 14), M(0xbac8c9, { tier: 'metal', metalness: 0.68, roughness: 0.28 }));
     diaphragm.rotation.x = Math.PI / 2;
     diaphragm.position.set(0.08, -0.12, rig.scrubSurface.frontZ(0.08, -0.12, 0.017));
     upper.add(diaphragm);
@@ -3305,7 +3307,7 @@ function buildCharacter(role) {
   if (role === 'boss') {
     const pocket = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.075, 0.018), M(0xa82a3a, { roughness: 0.58 }));
     pocket.position.set(0.13, 0.22, 0.19); pocket.rotation.z = -0.12; upper.add(pocket);
-    const chain = new THREE.Mesh(new THREE.TorusGeometry(0.105, 0.007, 5, 18, Math.PI * 0.92), M(0xd8b04a, { metalness: 0.7, roughness: 0.28 }));
+    const chain = new THREE.Mesh(new THREE.TorusGeometry(0.105, 0.007, 5, 18, Math.PI * 0.92), M(0xd8b04a, { tier: 'metal', metalness: 0.7, roughness: 0.28 }));
     chain.position.set(-0.08, 0.14, 0.19); chain.rotation.x = Math.PI / 2; upper.add(chain);
   }
 
@@ -3313,7 +3315,7 @@ function buildCharacter(role) {
   const attachR = rig.elbowR, attachL = rig.elbowL;
   if (role === 'chief') { // 保温杯
     const th = new THREE.Group();
-    const tBody = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.045, 0.26, 12), M(0xb8c2ca, { metalness: 0.75, roughness: 0.25 }));
+    const tBody = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.045, 0.26, 12), M(0xb8c2ca, { tier: 'metal', metalness: 0.75, roughness: 0.25 }));
     const tLid = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.05, 12), M(0x3a4a55, { metalness: 0.5, roughness: 0.4 }));
     tLid.position.y = 0.155;
     th.add(tBody, tLid);
@@ -3326,7 +3328,7 @@ function buildCharacter(role) {
     const board = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.32, 0.015), M(0xd8c8a8, { roughness: 0.7 }));
     const paper = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.27, 0.006), M(0xfafaf6));
     paper.position.z = 0.011;
-    const clip = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.035, 0.02), M(0x8a929a, { metalness: 0.7, roughness: 0.3 }));
+    const clip = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.035, 0.02), M(0x8a929a, { tier: 'metal', metalness: 0.7, roughness: 0.3 }));
     clip.position.y = 0.15;
     cb.add(board, paper, clip);
     cb.position.set(0, -0.3, 0.08);
@@ -3383,7 +3385,7 @@ function buildCharacter(role) {
     band.position.y = 0.1;
     const topCap = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, 0.05, 8), M(0x2c3036));
     topCap.position.y = 0.22;
-    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.018, 0.02), M(0x444a50, { metalness: 0.6 }));
+    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.018, 0.02), M(0x444a50, { tier: 'metal', metalness: 0.6 }));
     handle.position.y = 0.26;
     const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.024, 0.14, 8), M(0x222222));
     nozzle.position.set(0.06, 0.22, 0.06);
@@ -4961,7 +4963,7 @@ function buildTherapyMesh() {
 
 function buildScreenMesh() {
   const g = new THREE.Group();
-  const frameM = M(0x9da9a6, { metalness: 0.6, roughness: 0.35 });
+  const frameM = M(0x9da9a6, { tier: 'metal', metalness: 0.6, roughness: 0.35 });
   const clothM = M(0xbedbd6, { transparent: true, opacity: 0.85, roughness: 0.95, side: THREE.DoubleSide });
   for (const px of [-0.55, 0, 0.55]) {
     const panel = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.5, 0.03), clothM);
@@ -6476,6 +6478,7 @@ if (new URLSearchParams(window.location.search).get('test') === '1') {
         },
         grade: postfx && postfx.gradePass ? { lift: postfx.gradePass.uniforms.uLift.value } : null,
         fillLights: (typeof fillLights !== 'undefined' ? fillLights.length : 0),
+        matTiers: { ...MAT_TIER_COUNT }, // E5
         handMesh: player.equippedItem ? {
           id: player.equippedItem.def.id, carried: !!player.equippedItem.carried, shape: player.equippedItem.def.shape,
           visible: !!player.equippedItem.mesh.visible,
