@@ -35,6 +35,17 @@ export const EVENT_DEFS = {
       { key: 'flicker', duration: 10, hint: '灯光忽明忽暗，有人惊呼' },
     ],
   },
+  touting: {
+    id: 'touting',
+    title: '号贩子揽客',
+    cooldown: 30,
+    combat: true,
+    stages: [
+      { key: 'tout', duration: 20, hint: '号贩子在走廊拉客，可以上前安抚（F）' },
+      { key: 'escalate', duration: 12, hint: '号贩子开始纠缠病人！' },
+    ],
+    escalateSpawn: ['scammer', 'scammer', 'family'],
+  },
 };
 
 export function createEventManager() {

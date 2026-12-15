@@ -21,7 +21,7 @@ ok('ITEM_DEFS 存在且非空', Array.isArray(ITEM_DEFS) && ITEM_DEFS.length > 0
 const ids = ITEM_DEFS.map(d => d.id);
 ok('物品 id 唯一', new Set(ids).size === ids.length, ids.join(','));
 
-const legalShapes = new Set(['bottle', 'box', 'extinguisher', 'bucket', 'syringe', 'scalpel', 'forceps', 'moxa', 'pill', 'defib']);
+const legalShapes = new Set(['bottle', 'box', 'extinguisher', 'bucket', 'syringe', 'scalpel', 'forceps', 'moxa', 'pill', 'defib', 'coffee']);
 const legalCategories = new Set(['medical', 'tool', 'container']);
 let badShape = [], badCat = [], badSize = [], badField = [], badEffect = [];
 for (const d of ITEM_DEFS) {
@@ -34,6 +34,7 @@ for (const d of ITEM_DEFS) {
   const positive = values => values.every(v => Number.isFinite(v) && v > 0);
   const optPositive = v => v === undefined || (Number.isFinite(v) && v > 0);
   const validEffect = e.kind === 'heal' ? positive([e.amount])
+    : e.kind === 'energy' ? positive([e.stamina, e.buff])
     : e.kind === 'stun' ? positive([e.duration, e.charges, e.damage, e.range, e.angle])
     : e.kind === 'throw' ? positive([e.damage, e.knockback, e.speed, e.lift, e.radius])
     : e.kind === 'special' ? (e.mode === 'single' || e.mode === 'cone') && positive([e.damage, e.knockback, e.range, e.angle, e.charges]) && optPositive(e.slow) && optPositive(e.burn) && optPositive(e.stun) && (e.pierce === undefined || typeof e.pierce === 'boolean') && !!e.name
@@ -47,7 +48,7 @@ ok('size 均为三元正数', badSize.length === 0, badSize.join(','));
 ok('每种物品都有可执行效果参数', badEffect.length === 0, badEffect.join(','));
 
 // 关键物品必须存在
-for (const mustId of ['med_bottle_blue', 'med_box_white', 'tool_extinguisher', 'container_bucket', 'med_syringe', 'med_scalpel', 'med_forceps', 'med_moxa', 'med_pill', 'med_defib']) {
+for (const mustId of ['med_bottle_blue', 'med_box_white', 'tool_extinguisher', 'container_bucket', 'med_syringe', 'med_scalpel', 'med_forceps', 'med_moxa', 'med_pill', 'med_defib', 'tool_coffee']) {
   ok('存在物品 ' + mustId, ids.includes(mustId));
 }
 

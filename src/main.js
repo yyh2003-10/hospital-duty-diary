@@ -15,6 +15,8 @@ import { nextTaskOptions as nextTaskIndices } from './task_flow.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { createPostFX, detectQualityTier } from './postfx.js';
 import { createAtmosphere, zoneTintColor } from './atmosphere.js';
+import { CHALLENGE_DEFS, createChallenge, nextChallengeDef, startChallenge, registerKill, updateChallenge } from './challenge.js';
+import { loadRecord, saveRecord, recordRun, recordChallenge, clearRecord, formatRecord, createEmptyRecord } from './save.js';
 
 /* ============================================================
  * 《熬过值班》 V2 —— 夜班护士生存动作游戏（Web 3D）
@@ -688,6 +690,17 @@ function spawnItem(defId, x, y, z, parent = world) {
     case 'bucket':
       mesh = new THREE.Mesh(new THREE.CylinderGeometry(w / 2, w / 2, h, 12), M(def.color, { transparent: true, opacity: 0.75, roughness: 0.2 }));
       break;
+    case 'coffee': {
+      // B1：值班咖啡（一次性外带杯，套着棕色杯套）
+      mesh = new THREE.Group();
+      const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.042, 0.13, 12), M(0xf2efe6, { roughness: 0.65 }));
+      cup.position.y = 0.065; cup.castShadow = true; mesh.add(cup);
+      const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.05, 0.055, 12), M(def.color, { roughness: 0.8 }));
+      sleeve.position.y = 0.07; mesh.add(sleeve);
+      const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.018, 12), M(0x2c3238, { roughness: 0.5 }));
+      lid.position.y = 0.14; mesh.add(lid);
+      break;
+    }
     case 'syringe': {
       mesh = new THREE.Group();
       const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.16, 10), M(def.color, { roughness: 0.25, metalness: 0.1 }));
@@ -856,6 +869,16 @@ function useEquippedItem() {
     player.hp += healed;
     scorePopup(`+${healed} 体力`, player.pos.clone().setY(1.8), 'gold');
     centerPopup(`恢复 ${healed} 体力`, 'gold', 900);
+    AudioSys.heal();
+    consumeEquippedItem();
+    return true;
+  }
+  if (effect.kind === 'energy') {
+    // B1：值班咖啡——回体力并进入短暂提神状态（移动加速、体力消耗降低）
+    player.stamina = Math.min(100, player.stamina + effect.stamina);
+    player.energyT = Math.max(player.energyT || 0, effect.buff);
+    scorePopup(`+${effect.stamina} 体力`, player.pos.clone().setY(1.8), 'gold');
+    centerPopup(`提神醒脑 ${effect.buff} 秒`, 'gold', 900);
     AudioSys.heal();
     consumeEquippedItem();
     return true;
@@ -1031,7 +1054,7 @@ function updateItemControls() {
   action.classList.toggle('ready', !!held || !!nearby);
   action.querySelector('.em').textContent = held ? '🎒' : nearby ? '✋' : '💬';
   action.querySelector('.lbl').textContent = held
-    ? ({ heal: '用药', stun: '压制', throw: '投掷', special: '技能' })[held.def.effect.kind]
+    ? ({ heal: '用药', stun: '压制', throw: '投掷', special: '技能', energy: '提神' })[held.def.effect.kind]
     : nearby ? '拾取' : '互动';
 }
 
@@ -1485,6 +1508,9 @@ function buildEnvironment() {
   // 墙边医疗武器架：艾棒（处置室门前）与镊子（护士站旁墙面）
   spawnItem('med_moxa', CORRIDOR_HALF_W - 0.12, 0.85, -2);
   spawnItem('med_forceps', -CORRIDOR_HALF_W + 0.85, 0.85, 14);
+  // B1 补给：走廊边小凳上放一杯值班咖啡（靠近按 G 拾取，Q 喝下提神）
+  box(0.42, 0.5, 0.42, 0xdfe6e2, CORRIDOR_HALF_W - 0.3, 0.25, 6);
+  spawnItem('tool_coffee', CORRIDOR_HALF_W - 0.3, 0.5, 6);
 
   // ---- 治疗车（横走廊，配药室门口） ----
   function treatmentCart(x, z) {
@@ -3181,6 +3207,7 @@ window.addEventListener('keydown', e => {
   if (e.code === 'KeyP' && game.state === 'playing') togglePause();
   if (e.code === 'KeyF' && !e.repeat && game.state === 'playing') interactNearby();
   if (e.code === 'KeyT' && !e.repeat && game.state === 'playing') startSandboxIncident();
+  if (e.code === 'KeyC' && !e.repeat && game.state === 'playing') tryStartChallenge();
   if (game.state === 'playing' && !e.repeat && e.code === 'KeyG') pickupNearbyItem();
   if (game.state === 'playing' && !e.repeat && e.code === 'KeyQ') useEquippedItem();
   if (game.state === 'playing' && !e.repeat && e.code === 'KeyX') dropEquippedItem();
@@ -3405,6 +3432,7 @@ const player = {
   state: 'normal',
   attackStep: 0, attackT: 0, attackQueued: false, attackHitDone: false, attackBufferT: 0,
   dodgeT: 0, dodgeCd: 0, dodgeDir: null, dodgeReward: false,
+  energyT: 0,
   sprayT: 0, sprayTick: 0,
   combo: 0, comboT: 0, maxCombo: 0,
   stunT: 0, walkPhase: 0, moving: false, invulnT: 0, stepT: 0,
@@ -3731,6 +3759,7 @@ function updatePlayer(dt) {
   p.stunT = Math.max(0, p.stunT - dt);
   p.dodgeCd = Math.max(0, (p.dodgeCd || 0) - dt);
   p.attackBufferT = Math.max(0, (p.attackBufferT || 0) - dt);
+  p.energyT = Math.max(0, (p.energyT || 0) - dt);
   if (p.comboT > 0) { p.comboT -= dt; if (p.comboT <= 0) p.combo = 0; }
 
   if (p.state === 'attack') playerAttackUpdate(dt);
@@ -3767,6 +3796,7 @@ function updatePlayer(dt) {
   const wantRun = ((keys.ShiftLeft || keys.ShiftRight) || touchInput.run) && p.stamina > 1 && (Math.abs(ix) > 0.15 || Math.abs(iz) > 0.15);
   if (wantRun) p.stamina = Math.max(0, p.stamina - 22 * dt);
   else p.stamina = Math.min(100, p.stamina + 14 * dt);
+  if (p.energyT > 0) p.stamina = Math.min(100, p.stamina + 12 * dt); // 咖啡提神：抵消部分体力消耗
 
   const F = new THREE.Vector3(Math.sin(camYaw), 0, Math.cos(camYaw));
   const R = new THREE.Vector3(-Math.cos(camYaw), 0, Math.sin(camYaw));
@@ -3775,6 +3805,7 @@ function updatePlayer(dt) {
   p.moving = moveLen > 0.06 && p.state !== 'dodge';
 
   let speed = wantRun ? 6.6 : 4.3;
+  if (p.energyT > 0) speed *= 1.15; // 咖啡提神：短暂加速
   if (p.state === 'dodge') speed = 0; // 闪避位移由闪避分支单独驱动
   if (p.state === 'attack') speed *= (p.attackHitDone ? 0.45 : 0.3);
   if (p.state === 'spray') speed *= 0.4;
@@ -4412,10 +4443,11 @@ let enemySequence = 0;
 
 function spawnEnemy(type, pos) {
   const def = ENEMY_DEFS[type];
-  const rig = buildCharacter(type === 'chief' ? 'chief' : type === 'boss' ? 'boss' : type === 'drunk' ? 'drunk' : type === 'family' ? 'familyBrawler' : 'family');
+  const rig = buildCharacter(type === 'chief' ? 'chief' : type === 'boss' ? 'boss' : type === 'drunk' ? 'drunk' : (type === 'family' || type === 'scammer') ? 'familyBrawler' : 'family');
+  if (type === 'scammer') for (const m of (rig.mats || [])) { if (m.color) m.color.multiplyScalar(0.78); }
   rig.root.scale.setScalar(def.scale);
   if (rig.attackTell) rig.attackTell.scale.setScalar((def.attackRange + 0.5) / (1.78 * def.scale));
-  const name = type === 'family' ? FAMILY_NAMES[randInt(0, FAMILY_NAMES.length - 1)] : { chief: '难缠患者', boss: '医闹头目', drunk: '醉酒闹事者' }[type];
+  const name = type === 'family' ? FAMILY_NAMES[randInt(0, FAMILY_NAMES.length - 1)] : { chief: '难缠患者', boss: '医闹头目', drunk: '醉酒闹事者', scammer: '号贩子' }[type];
   const e = {
     id: `enemy_${++enemySequence}`,
     type, def, name, rig,
@@ -4526,7 +4558,7 @@ function startSandboxIncident() {
   if (ev) return;
   // 事件冷却中：回退为直接刷怪，保留原有可玩性
   const count = Math.min(randInt(2, 3), 8 - active);
-  const pool = ['family', 'family', 'drunk', 'chief'];
+  const pool = ['family', 'family', 'drunk', 'chief', 'scammer'];
   for (let i = 0; i < count; i++) spawnEnemy(pool[randInt(0, pool.length - 1)], taskSpawnPoint());
   showBanner('病区突发事件', ['走廊突然吵成一团', '有人把治疗车推翻了', '一群人堵在护士站前'][randInt(0, 2)], 2200);
   AudioSys.roar();
@@ -4554,6 +4586,8 @@ function hitEnemy(e, dmg, dir, knock, heavy = false, fromSpray = false, weaponEf
   if (heavy) e.flash = 0.22;
   const knockScale = e.type === 'drunk' ? 1.28 : e.type === 'chief' ? 0.82 : e.type === 'boss' ? 0.5 : 1;
   if (knock > 0) e.knock.addScaledVector(dir, knock * knockScale);
+  // B1：号贩子滑头——轻击会被它顺势后撤拉开距离；重击与灭火喷射照样打实
+  if (e.def.evasive && !heavy && !fromSpray && !e.dead) e.knock.addScaledVector(dir, 2.8);
   // 受击侧倾 + 相机反推：让拳拳到肉的方向感更明确
   const side = dir.x * Math.cos(e.yaw) - dir.z * Math.sin(e.yaw);
   e.hitSide = side < 0 ? -1 : 1;
@@ -4587,6 +4621,7 @@ function hitEnemy(e, dmg, dir, knock, heavy = false, fromSpray = false, weaponEf
 let lastKillTime = -10;
 function killEnemy(e, dir) {
   e.dead = true;
+  registerKill(challenge);
   e.state = 'down';
   e.stateT = 0;
   e.knock.addScaledVector(dir, 5);
@@ -4717,7 +4752,7 @@ function updateEnemies(dt) {
         e.walkPhase += dt * spd * 2.4;
         r.pose.rotation.x = lerp(r.pose.rotation.x, 0, 0.14);
         r.upper.rotation.x = lerp(r.upper.rotation.x, 0, 0.2);
-        animEnemyWalk(r, e.walkPhase, e.type, e.def.wobble ? 1.25 : 1, animWalk);
+         animateEnemyWalk(r, e.walkPhase, e.type, e.def.wobble ? 1.25 : 1, animWalk);
         if (dist < e.def.attackRange + 0.2 && e.cdT <= 0) {
           e.state = 'windup'; e.stateT = e.def.windup;
           AudioSys.blip(320, 0.16, 'square', 0.055, 140, soundPanAt(e.pos)); // 出手前的方向提示音
@@ -4827,7 +4862,7 @@ function updateEnemies(dt) {
       case 'charge': {
         e.pos.addScaledVector(e.chargeDir, 10.5 * dt);
         e.walkPhase += dt * 14;
-        animEnemyWalk(r, e.walkPhase, e.type, 1.3, animWalk);
+         animateEnemyWalk(r, e.walkPhase, e.type, 1.3, animWalk);
         r.upper.rotation.x = 0.3;
         const d2 = player.pos.clone().sub(e.pos); d2.y = 0;
         if (d2.length() < e.radius + 0.6) {
@@ -5061,10 +5096,60 @@ const TH = {
   navBox: $('navBox'), navArrow: $('navArrow'), navText: $('navText'),
   actBox: $('actBox'), actHint: $('actHint'), actBar: $('actBar'),
 };
+/* ---------------- B1：限时清场挑战（自由活动按 C 触发） ---------------- */
+const challenge = createChallenge();
+function tryStartChallenge() {
+  if (game.state !== 'playing') return false;
+  if (game.mode !== 'sandbox') {
+    showBark({ name: '值班提示' }, '限时清场只在「自由活动」开放。');
+    return false;
+  }
+  if (challenge.active) {
+    showBark({ name: '限时清场' }, `进行中：${challenge.killed}/${challenge.def.pool.length} · 剩余 ${Math.ceil(challenge.timeLeft)} 秒`);
+    return false;
+  }
+  const active = enemies.filter(e => !e.dead).length;
+  if (active >= 8) {
+    showBark({ name: '值班广播' }, '走廊里已经够热闹了，先处理一下眼前的状况吧。');
+    return false;
+  }
+  const def = nextChallengeDef(challenge);
+  if (!startChallenge(challenge, def)) return false;
+  showBanner('限时清场 · ' + def.title, def.desc + ' · 奖励 +' + def.reward + ' 分', 2200);
+  AudioSys.ding(520);
+  return true;
+}
+function updateChallengeTick(dt) {
+  if (!challenge.active) return;
+  const r = updateChallenge(challenge, dt);
+  if (r.spawn) spawnEnemy(r.spawn, taskSpawnPoint());
+  if (r.ended === 'win') {
+    const def = challenge.def;
+    game.score += def.reward;
+    game.challengeWon = true;
+    addRage(def.rage || 0);
+    record = recordChallenge(record);
+    saveRecord(saveStore, record);
+    showBanner('清场完成！', `+${def.reward} 分 · 怒气 +${def.rage}`, 1800);
+    centerPopup(`限时清场完成 +${def.reward}`, 'gold', 1400);
+    AudioSys.ding(880);
+  } else if (r.ended === 'fail') {
+    showBanner('清场失败', '时间到了，还有闹事者没处理完', 1800);
+    AudioSys.empty && AudioSys.empty();
+  }
+}
+
 function updateTaskHUD() {
   if (!TH.title) return;
   const t = TASKS[taskMgr.idx];
   if (!t) {
+    if (challenge.active && game.mode === 'sandbox') {
+      TH.icon.textContent = '⏱';
+      TH.title.textContent = `限时清场 · ${challenge.killed}/${challenge.def.pool.length}`;
+      TH.sub.textContent = `剩余 ${Math.ceil(challenge.timeLeft)} 秒 · ${challenge.def.desc}`;
+      TH.navBox.style.display = 'none'; TH.actBox.style.display = 'none';
+      return;
+    }
     TH.icon.textContent = '✦';
     TH.title.textContent = game.mode === 'sandbox' ? '自由活动' : '准备接班';
     TH.sub.textContent = game.mode === 'sandbox'
@@ -5282,7 +5367,14 @@ function updatePerf(rawDt) {
 }
 
 /* ---------------- 游戏状态 ---------------- */
-const game = { state: 'menu', mode: 'story', score: 0, time: 0, hitStop: 0, result: null, fovKick: 0, crosses: 0 };
+const game = { state: 'menu', mode: 'story', score: 0, time: 0, hitStop: 0, result: null, fovKick: 0, crosses: 0, challengeWon: false };
+/* ---------------- B1：轻量本地存档（只存最佳记录，开始界面可一键清除） ---------------- */
+const saveStore = (() => { try { return window.localStorage; } catch (e) { return null; } })();
+let record = loadRecord(saveStore);
+function refreshSaveRecord() {
+  const el = $('saveRecord');
+  if (el) el.textContent = formatRecord(record);
+}
 let sandboxIncidentT = 0;
 const eventMgr = createEventManager();
 function hitStop(t) { game.hitStop = Math.max(game.hitStop, t); }
@@ -5322,7 +5414,7 @@ function resetGame() {
   Object.assign(player, {
     hp: 100, rage: 0, stamina: 100, state: 'normal', attackStep: 0, attackQueued: false,
     combo: 0, maxCombo: 0, stunT: 0, invulnT: 0, attackT: 0, stepT: 0,
-    attackBufferT: 0, dodgeT: 0, dodgeCd: 0, dodgeDir: null, dodgeReward: false,
+    attackBufferT: 0, dodgeT: 0, dodgeCd: 0, dodgeDir: null, dodgeReward: false, energyT: 0,
     equippedItem: null,
   });
   player.pos.set(0, 0, -2);
@@ -5334,6 +5426,8 @@ function resetGame() {
   setNurseMotion(player.rig, 'Idle');
   camKick.set(0, 0, 0);
   game.score = 0; game.time = 0; game.hitStop = 0; game.fovKick = 0;
+  game.challengeWon = false;
+  Object.assign(challenge, createChallenge());
   sandboxIncidentT = 0;
   Object.assign(eventMgr, createEventManager());
   taskMgr.idx = -1; taskMgr.phase = 'idle'; taskMgr.progress = 0; taskMgr.spawnQueue = [];
@@ -5392,8 +5486,12 @@ function defeat() {
 
 function showResult(win, crosses, comboBonus) {
   document.body.classList.remove('playing');
+  // B1：结算时写入本地最佳记录
+  record = recordRun(record, { score: game.score, combo: player.maxCombo, win });
+  saveRecord(saveStore, record);
   const rows = `
     <div class="statRow"><span>最终得分</span><b>${game.score}</b></div>
+    <div class="statRow"><span>最佳记录</span><b>${record.bestScore} / 连击 ×${record.bestCombo} / 清场 ${record.challenges}</b></div>
     <div class="statRow"><span>最高连击</span><b>× ${player.maxCombo}${comboBonus ? '（+200）' : ''}</b></div>
     <div class="statRow"><span>完成护理任务</span><b>${taskMgr.completed.size} / ${TASKS.length}</b></div>
     <div class="statRow"><span>累计救治红十字</span><b>✚ ${crosses}</b></div>`;
@@ -5452,6 +5550,7 @@ function loop() {
       notePropRegion();
       updateStoryFlow(dt);
       updateTasks(dt);
+      updateChallengeTick(dt);
       updateTaskHUD();
       updatePoints(spray, dt);
       updatePoints(puffs, dt);
@@ -5558,7 +5657,16 @@ function setupStartScreen() {
   const tip = $('ctrlTip');
   if (tip) tip.innerHTML = isTouch
     ? '横屏游玩 · 左侧摇杆移动，推至外圈奔跑 · 右侧滑动转视角 · 情境键点按互动或拾取/使用，护理时按住，持物长按丢下'
-    : '自由活动：WASD 移动 · F 交谈 · T 突发事件 · G 拾取 / Q 使用 / X 丢下';
+    : '自由活动：WASD 移动 · F 交谈 · T 突发事件 · C 限时清场 · G 拾取 / Q 使用 / X 丢下';
+  // B1：开始界面显示本地最佳记录，并可一键清除
+  const clearBtn = $('btnClearSave');
+  if (clearBtn) clearBtn.onclick = (e) => {
+    if (e) e.stopPropagation();
+    record = clearRecord(saveStore);
+    refreshSaveRecord();
+    clearBtn.textContent = '已清除';
+  };
+  refreshSaveRecord();
 }
 
 initPlayer();

@@ -103,6 +103,8 @@ const FAMILY_NAMES = ['王先生', '李大爷', '张阿姨', '赵大姐', '刘�
 const ENEMY_DEFS = {
   family: { hp: 90, speed: 3.2, dmg: 7, score: 100, radius: 0.42, scale: 1, attackRange: 1.7, windup: 0.45, cd: 1.9 },
   drunk: { hp: 70, speed: 4.8, dmg: 6, score: 100, radius: 0.4, scale: 0.96, attackRange: 1.6, windup: 0.35, cd: 1.4, wobble: true },
+  // 号贩子：血薄、出手快、被轻击会顺势后撤（evasive），重击/喷射才能打实
+  scammer: { hp: 65, speed: 5.0, dmg: 8, score: 150, radius: 0.4, scale: 0.98, attackRange: 1.6, windup: 0.32, cd: 1.25, evasive: true },
   chief: { hp: 260, speed: 3.9, dmg: 14, score: 300, radius: 0.46, scale: 1.04, attackRange: 1.9, windup: 0.5, cd: 1.9, block: true },
   boss: { hp: 620, speed: 3.0, dmg: 20, score: 500, radius: 0.6, scale: 1.32, attackRange: 2.3, windup: 0.6, cd: 2.2, boss: true, charge: true },
 };
@@ -211,6 +213,14 @@ const EVENT_TEXT = {
     escalateLines: ['这灯不对劲啊……'],
     calmLines: ['好了好了，来电了。'],
     spawnHint: '',
+  },
+  touting: {
+    names: ['号贩子老六', '黄牛阿强', '插队的号贩子'],
+    desc: ['几个号贩子在走廊里拉客', '有人在候诊区兜售“专家号”', '号贩子拦着病人问要不要插队'],
+    argueLines: ['专家号要不要？加钱马上看！', '排队多慢啊，我这有现成的号。'],
+    escalateLines: ['不买就别挡道！兄弟们上！', '敬酒不吃吃罚酒是吧！'],
+    calmLines: ['行行行，我不在这儿拉了……', '得，我走还不行吗。'],
+    spawnHint: '号贩子围了上来！',
   },
 };
 
@@ -327,6 +337,18 @@ const ITEM_DEFS = [
     // 含在手里当硬物敲击；主要用途是 Q 立即回血
     swing: { damage: 10, knockback: 1.6, range: 1.9, arc: 0.9 },
     effect: { kind: 'heal', amount: 32 },
+  },
+  // ---- B1 补给：值班咖啡（恢复体力并短暂提神加速） ----
+  {
+    id: 'tool_coffee',
+    name: '值班咖啡',
+    category: 'tool',
+    shape: 'coffee',
+    size: [0.08, 0.16, 0.08],
+    color: 0x6b4a32,
+    pickupable: true,
+    // Q：喝掉后恢复 60 体力，8 秒内移动加速、体力消耗降低
+    effect: { kind: 'energy', stamina: 60, buff: 8 },
   },
   {
     id: 'med_defib',
