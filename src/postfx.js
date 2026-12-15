@@ -26,6 +26,8 @@ const GradeShader = {
     uHurt: { value: 0 },
     uEmergency: { value: 0 },
     uRage: { value: 0 },
+    uMusic: { value: 0 },
+    uMusicBeat: { value: 0 },
   },
   vertexShader: /* glsl */`
     varying vec2 vUv;
@@ -46,6 +48,8 @@ const GradeShader = {
     uniform float uHurt;
     uniform float uEmergency;
     uniform float uRage;
+    uniform float uMusic;
+    uniform float uMusicBeat;
     varying vec2 vUv;
 
     float hash(vec2 p) {
@@ -59,8 +63,8 @@ const GradeShader = {
       vec2 ca = c * vec2(min(asp, 1.6), 1.0);
       float r = length(ca);
 
-      // 径向色散：常态轻微，怒气/受击时加强（边缘更明显）
-      float ab = uAberration + uRage * 0.0022 + uHurt * 0.004;
+      // 径向色散：常态轻微，怒气/受击/战斗音乐强度时加强（边缘更明显）
+      float ab = uAberration + uRage * 0.0022 + uHurt * 0.004 + uMusic * 0.0018;
       vec2 off = c * r * ab * 4.0;
       vec3 col;
       col.r = texture2D(tDiffuse, uv + off).r;
@@ -78,9 +82,9 @@ const GradeShader = {
       float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
       // 轻微锐化（只作用于中间调以上，避免噪点放大）
       col += (col - nb) * 0.18 * smoothstep(0.02, 0.3, l);
-      // 饱和度与对比
-      col = mix(vec3(l), col, uSaturation);
-      col = (col - 0.5) * uContrast + 0.5;
+      // 饱和度与对比：战斗音乐强度时略微提升节奏感
+      col = mix(vec3(l), col, uSaturation + uMusic * 0.06 + uMusicBeat * 0.03);
+      col = (col - 0.5) * (uContrast + uMusicBeat * 0.04) + 0.5;
       // 电影式分离色调：冷阴影 + 暖高光
       float sh = 1.0 - smoothstep(0.0, 0.45, l);
       float hi = smoothstep(0.55, 1.0, l);
@@ -94,9 +98,9 @@ const GradeShader = {
       // 暗角
       float vig = smoothstep(0.85, 0.28, r);
       col *= mix(1.0, vig, uVignette);
-      // 胶片颗粒
+      // 胶片颗粒（战斗时颗粒略强）
       float n = hash(uv * uResolution + fract(uTime) * 61.0);
-      col += (n - 0.5) * uGrain;
+      col += (n - 0.5) * (uGrain + uMusic * 0.012);
 
       gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
     }
@@ -195,13 +199,15 @@ export function createPostFX(renderer, scene, camera, options = {}) {
   gradePass.uniforms.uResolution.value.set(width, height);
   composer.addPass(gradePass);
 
-  const mood = { hurt: 0, emergency: 0, rage: 0 };
-  const current = { hurt: 0, emergency: 0, rage: 0 };
+  const mood = { hurt: 0, emergency: 0, rage: 0, music: 0 };
+  const current = { hurt: 0, emergency: 0, rage: 0, music: 0, beat: 0 };
+  let beatPhase = 0;
 
   function setMood(next = {}) {
     if (typeof next.hurt === 'number') mood.hurt = Math.max(0, Math.min(1, next.hurt));
     if (typeof next.emergency === 'number') mood.emergency = Math.max(0, Math.min(1, next.emergency));
     if (typeof next.rage === 'number') mood.rage = Math.max(0, Math.min(1, next.rage));
+    if (typeof next.music === 'number') mood.music = Math.max(0, Math.min(1, next.music));
   }
 
   function setSize(w, h) {
@@ -216,9 +222,16 @@ export function createPostFX(renderer, scene, camera, options = {}) {
     current.rage += (mood.rage - current.rage) * k;
     const u = gradePass.uniforms;
     u.uTime.value += dt;
+    // B2 音乐节拍脉冲：音乐强度越高，节拍（约 132 BPM）的对比度/色散脉冲越明显；无战斗时衰减到 0。
+    beatPhase += dt * (mood.music > 0.05 ? 2.2 : 0.4);
+    const beatTarget = mood.music * Math.max(0, Math.sin(beatPhase * Math.PI * 2));
+    current.beat += (beatTarget - current.beat) * Math.min(1, dt * 8);
+    current.music += (mood.music - current.music) * k;
     u.uHurt.value = current.hurt;
     u.uEmergency.value = current.emergency;
     u.uRage.value = current.rage;
+    u.uMusic.value = current.music;
+    u.uMusicBeat.value = current.beat;
     composer.render(dt);
   }
 

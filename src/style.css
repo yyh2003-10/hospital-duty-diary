@@ -277,3 +277,9 @@ body.touch #storyChoice .scHint { text-align: center; font-size: 11px; }
 .saveRow { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
 .saveRecord { font-size: 12px; color: #b9d3c6; letter-spacing: 0.3px; }
 .saveClear { padding: 5px 12px !important; font-size: 11px !important; min-height: 0 !important; }
+
+/* B2：声音与音乐开关 + 触屏清场入口 */
+#btnMute { position:absolute; top:12px; right:12px; z-index:20; pointer-events:auto; cursor:pointer; border:1px solid rgba(255,255,255,.35); background:rgba(8,12,10,.6); color:#fff; border-radius:16px; padding:7px 12px; font-size:13px; font-weight:bold; text-shadow:0 1px 3px #000; }
+#btnMute.muted { opacity:.65; }
+#btnChallenge { display:none; position:absolute; top:52px; right:12px; z-index:20; pointer-events:auto; cursor:pointer; border:1px solid rgba(255,215,94,.65); background:rgba(80,50,5,.75); color:#ffe08a; border-radius:16px; padding:9px 14px; font-size:14px; font-weight:bold; text-shadow:0 1px 3px #000; }
+body.touch.playing #btnChallenge { display:block; }

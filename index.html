@@ -25,6 +25,8 @@
     <div id="actTrack"><div id="actBar"></div></div>
   </div>
   <div id="contextHint"></div>
+  <button id="btnMute" aria-label="静音开关" title="声音开关（M 键）">🔊 声音</button>
+  <button id="btnChallenge">⏱ 清场</button>
   <div id="gearHud">靠近场景物品按 G 拾取</div>
   <div id="barkBox"><span id="barkName"></span><span id="barkText"></span></div>
   <div id="minimapWrap"><canvas id="minimap" width="120" height="190"></canvas><div id="minimapLegend"><span class="lgCart">■ 护理小推车</span><span class="lgTherapy">■ 理疗仪</span></div></div>
@@ -92,6 +94,7 @@
       <div><b>1-9 / Tab</b> 切换随身武器（0 空手 · 滚轮也可切）</div>
       <div><b>Shift</b> 奔跑 · <b>空格</b> 闪避 · <b>P</b> 暂停</div>
       <div><b>C</b> 限时清场挑战（自由活动，轮流两种目标）</div>
+      <div><b>M</b> 静音 / 开声（右上角按钮也可点）</div>
     </div>
     <div class="ctrls" id="ctrlsTouch" style="display:none">
       <div><b>左侧摇杆 / 右侧滑动</b> 移动 / 转动视角；推至外圈奔跑</div>
@@ -99,6 +102,7 @@
       <div><b>底部装备栏</b> 点按切换随身武器（超大针筒等）</div>
       <div><b>👊 拍击</b> 安抚闹事者 · <b>💨 闪避</b> 短冲刺躲攻击</div>
       <div><b>🧯 灭火</b> 怒气满时出现</div>
+      <div><b>⏱ 清场</b> 自由活动时点它开始限时清场挑战 · <b>🔊</b> 静音开关在右上角</div>
     </div>
     <div class="startActions"><button class="btn" id="btnStart">开始实习</button><button class="btn alt" id="btnSandbox">自由活动</button></div>
     <div class="saveRow"><div class="saveRecord" id="saveRecord">最佳记录：暂无</div><button class="btn alt saveClear" id="btnClearSave">清除记录</button></div>

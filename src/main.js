@@ -19,6 +19,7 @@ import { installTestHooks } from './testhooks.js';
 import { LOADOUT_IDS, isCarryable, maxChargesFor, refillTimeFor, pickSlot, cycleSlot } from './loadout.js';
 import { CHALLENGE_DEFS, createChallenge, nextChallengeDef, startChallenge, registerKill, updateChallenge } from './challenge.js';
 import { loadRecord, saveRecord, recordRun, recordChallenge, clearRecord, formatRecord, createEmptyRecord } from './save.js';
+import { nextMusicState, MUSIC_DEFS, ambientForZone } from './music.js';
 
 /* ============================================================
  * 《熬过值班》 V2 —— 夜班护士生存动作游戏（Web 3D）
@@ -415,7 +416,7 @@ function makeTextTexture(text, opt = {}) {
 const AudioSys = {
   ctx: null, master: null, noiseBuf: null, sprayNodes: null, alarmTimer: null, reverb: null, _stepT: 0,
   init() {
-    if (this.ctx) return;
+    if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
     try {
       this.ctx = new (window.AudioContext || window.webkitAudioContext)();
       // 总线：音量 → 压缩器（多段音效叠加时不削波）→ 输出
@@ -444,8 +445,8 @@ const AudioSys = {
       for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
     } catch (e) {}
   },
-  // 声音路由：可选左右声像，同时送一份到混响
-  route(node, pan = 0) {
+  // 声音路由：可选左右声像，同时送一份到混响。pan 为 -1..1；dist 为距离衰减 0..1（1=贴身）。
+  route(node, pan = 0, dist = 1) {
     if (!this.ctx) return;
     try {
       let tail = node;
@@ -453,11 +454,15 @@ const AudioSys = {
         const p = this.ctx.createStereoPanner(); p.pan.value = clamp(pan, -1, 1);
         node.connect(p); tail = p;
       }
+      if (dist < 1) {
+        const g = this.ctx.createGain(); g.gain.value = Math.max(0.05, dist);
+        tail.connect(g); tail = g;
+      }
       tail.connect(this.master);
       if (this.reverb) tail.connect(this.reverb);
     } catch (e) {}
   },
-  blip(freq, dur = 0.12, type = 'sine', vol = 0.25, slide = 0, pan = 0) {
+  blip(freq, dur = 0.12, type = 'sine', vol = 0.25, slide = 0, pan = 0, dist = 1) {
     if (!this.ctx) return;
     try {
       const t = this.ctx.currentTime;
@@ -467,11 +472,11 @@ const AudioSys = {
       g.gain.setValueAtTime(0.0001, t);
       g.gain.exponentialRampToValueAtTime(vol, t + 0.006);
       g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-      o.connect(g); this.route(g, pan);
+      o.connect(g); this.route(g, pan, dist);
       o.start(t); o.stop(t + dur + 0.02);
     } catch (e) {}
   },
-  noise(dur = 0.1, vol = 0.2, freq = 900, q = 1, pan = 0) {
+  noise(dur = 0.1, vol = 0.2, freq = 900, q = 1, pan = 0, dist = 1) {
     if (!this.ctx) return;
     try {
       const t = this.ctx.currentTime;
@@ -481,17 +486,17 @@ const AudioSys = {
       g.gain.setValueAtTime(0.0001, t);
       g.gain.exponentialRampToValueAtTime(vol, t + 0.005);
       g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-      s.connect(f); f.connect(g); this.route(g, pan);
+      s.connect(f); f.connect(g); this.route(g, pan, dist);
       s.start(t); s.stop(t + dur + 0.02);
     } catch (e) {}
   },
   // 打击：低频身体音 + 中频摩擦音；金属武器再叠一层高频回响
-  hit(power = 1, kind = 'fist', pan = 0) {
+  hit(power = 1, kind = 'fist', pan = 0, dist = 1) {
     const p = clamp(power, 0.4, 2);
-    this.blip(96 + p * 26, 0.1, 'sine', 0.26 * p, -46, pan);
-    this.noise(0.055, 0.2 * p, rand(680, 980), 0.9, pan);
-    if (kind === 'metal') { this.blip(rand(1150, 1480), 0.14, 'square', 0.07, -520, pan); this.noise(0.16, 0.13 * p, 2600, 0.5, pan); }
-    if (kind === 'heavy') { this.blip(64, 0.24, 'sine', 0.34, -26, pan); this.noise(0.14, 0.2, 260, 0.7, pan); }
+    this.blip(96 + p * 26, 0.1, 'sine', 0.26 * p, -46, pan, dist);
+    this.noise(0.055, 0.2 * p, rand(680, 980), 0.9, pan, dist);
+    if (kind === 'metal') { this.blip(rand(1150, 1480), 0.14, 'square', 0.07, -520, pan, dist); this.noise(0.16, 0.13 * p, 2600, 0.5, pan, dist); }
+    if (kind === 'heavy') { this.blip(64, 0.24, 'sine', 0.34, -26, pan, dist); this.noise(0.14, 0.2, 260, 0.7, pan, dist); }
   },
   punch(power = 1) { this.hit(power * 0.9, 'fist'); },
   weaponSwing(kind = 'metal') {
@@ -513,9 +518,9 @@ const AudioSys = {
   },
   whoosh(pan = 0) { this.noise(0.16, 0.1, rand(1600, 2200), 0.5, pan); },
   dodge() { this.noise(0.16, 0.09, rand(900, 1300), 0.6); this.blip(300, 0.08, 'triangle', 0.045, 220); },
-  thud(pan = 0) { this.blip(64, 0.24, 'sine', 0.42, -26, pan); this.noise(0.16, 0.2, 280, 0.7, pan); },
+  thud(pan = 0, dist = 1) { this.blip(64, 0.24, 'sine', 0.42, -26, pan, dist); this.noise(0.16, 0.2, 280, 0.7, pan, dist); },
   block() { this.blip(1180, 0.09, 'square', 0.09); this.blip(1720, 0.07, 'triangle', 0.05); this.noise(0.08, 0.08, 2200, 0.7); },
-  hurt(pan = 0) { this.blip(170, 0.16, 'sawtooth', 0.2, -70, pan); this.noise(0.1, 0.12, 400, 1, pan); this.blip(62, 0.18, 'sine', 0.22, -18, pan); },
+  hurt(pan = 0, dist = 1) { this.blip(170, 0.16, 'sawtooth', 0.2, -70, pan, dist); this.noise(0.1, 0.12, 400, 1, pan, dist); this.blip(62, 0.18, 'sine', 0.22, -18, pan, dist); },
   pickup() { this.blip(620, 0.08, 'triangle', 0.12, 180); },
   refill() { this.blip(420, 0.09, 'triangle', 0.09, 220); this.blip(640, 0.12, 'sine', 0.07, 160); },
   empty() { this.noise(0.22, 0.12, 500, 0.8); this.blip(150, 0.24, 'sawtooth', 0.1, -60); },
@@ -554,7 +559,123 @@ const AudioSys = {
     this.alarmTimer = setInterval(tick, 450);
   },
   alarmStop() { if (this.alarmTimer) { clearInterval(this.alarmTimer); this.alarmTimer = null; } },
+  /* ---------------- B2 动态音乐与环境底噪（导演） ---------------- */
+  muted: false,
+  musicState: 'off',
+  musicNodes: null,
+  ambientNodes: null,
+  _musicTimer: null,
+  _musicStep: 0,
+  _beatT: 0,
+  setMuted(m) {
+    this.muted = !!m;
+    if (!this.ctx || !this.master) return;
+    try { this.master.gain.setTargetAtTime(this.muted ? 0 : 0.42, this.ctx.currentTime, 0.08); } catch (e) {}
+  },
+  _ensureMusic() {
+    if (!this.ctx || this.musicNodes) return;
+    try {
+      const c = this.ctx;
+      const bus = c.createGain(); bus.gain.value = 0; bus.connect(this.master);
+      const drumBus = c.createGain(), bassBus = c.createGain(), padBus = c.createGain();
+      drumBus.connect(bus); bassBus.connect(bus); padBus.connect(bus);
+      // 环境底噪：低频空调嗡声 + 循环噪声空气声，经分区增益
+      const hum = c.createOscillator(); hum.type = 'sine'; hum.frequency.value = 120;
+      const humG = c.createGain(); humG.gain.value = 0.012;
+      hum.connect(humG); humG.connect(bus); hum.start();
+      const airS = c.createBufferSource(); airS.buffer = this.noiseBuf; airS.loop = true;
+      const airF = c.createBiquadFilter(); airF.type = 'lowpass'; airF.frequency.value = 420;
+      const airG = c.createGain(); airG.gain.value = 0.02;
+      airS.connect(airF); airF.connect(airG); airG.connect(bus); airS.start();
+      this.musicNodes = { bus, drumBus, bassBus, padBus, hum, humG, airG, humFreq: 120 };
+      this.ambientNodes = { humG, airG };
+    } catch (e) {}
+  },
+  setMusicState(state) {
+    if (!this.ctx) return;
+    if (this.musicState === state && this._musicTimer) return;
+    this.musicState = state;
+    this._ensureMusic();
+    if (!this.musicNodes) return;
+    const def = MUSIC_DEFS[state] || MUSIC_DEFS.calm;
+    const t = this.ctx.currentTime;
+    try {
+      this.musicNodes.bus.gain.setTargetAtTime(def.gain * 0.16, t, 0.6);
+      this.musicNodes.drumBus.gain.setTargetAtTime(Math.min(1, def.drum / 3), t, 0.4);
+      this.musicNodes.bassBus.gain.setTargetAtTime(Math.min(1, def.bass / 3), t, 0.4);
+      this.musicNodes.padBus.gain.setTargetAtTime(Math.min(1, def.pad), t, 0.5);
+    } catch (e) {}
+    if (this._musicTimer) { clearInterval(this._musicTimer); this._musicTimer = null; }
+    if (def.bpm > 0) {
+      const beatMs = 60000 / def.bpm;
+      this._musicTimer = setInterval(() => this._musicTick(def), beatMs);
+    }
+  },
+  _musicTick(def) {
+    if (!this.ctx || this.muted || !this.musicNodes) return;
+    const step = this._musicStep++;
+    const n = this.musicNodes;
+    try {
+      if (step % 2 === 0) { // 鼓点：底鼓 + 轻噪声帽
+        this.blip(58, 0.14, 'sine', 0.5 * Math.min(1, def.drum / 2.5), -20);
+        this.noise(0.05, 0.10 * Math.min(1, def.drum / 2.5), 5200, 0.7);
+      }
+      if (step % 4 === 2) this.noise(0.09, 0.12 * Math.min(1, def.drum / 2.5), 1800, 0.8); // 军鼓
+      if (step % 2 === 1) { // 贝斯线：根音行走
+        const roots = [55, 55, 65.4, 49];
+        const f = roots[(step >> 1) % 4];
+        this.blip(f, 0.3, 'triangle', 0.34 * Math.min(1, def.bass / 2), 0);
+      }
+      if (step % 16 === 0) { // 和声垫：两拍一换的柔和和弦（正弦叠加）
+        const chords = [[220, 277.2, 329.6], [196, 246.9, 293.7], [174.6, 220, 261.6], [164.8, 207.7, 246.9]];
+        const ch = chords[(step >> 4) % 4];
+        for (const f of ch) this.blip(f, 1.6, 'sine', 0.05 * Math.min(1, def.pad), 0);
+      }
+    } catch (e) {}
+  },
+  setAmbientZone(zoneId) {
+    if (!this.ctx || !this.ambientNodes) return;
+    const a = ambientForZone(zoneId);
+    try {
+      const t = this.ctx.currentTime;
+      this.ambientNodes.humG.gain.setTargetAtTime(0.008 + a.gain * 0.012, t, 0.8);
+      this.ambientNodes.airG.gain.setTargetAtTime(0.008 + a.air * 0.02, t, 0.8);
+      if (this.musicNodes && this.musicNodes.hum) this.musicNodes.hum.frequency.setTargetAtTime(a.hum, t, 0.8);
+    } catch (e) {}
+  },
+  musicSnapshot() {
+    return { state: this.musicState, muted: this.muted, hasCtx: !!this.ctx, hasMusic: !!this.musicNodes, hasAmbient: !!this.ambientNodes, beatStep: this._musicStep, directorCalls: _directorCalls };
+  },
 };
+
+// B2 动态音乐导演：每 0.35 秒按玩法情况决定该放哪种音乐并设置环境底噪分区。
+let _musicAudioT = 0, lastHitAt = -10, musicPaused = false;
+let _directorCalls = 0;
+function updateMusicDirector(dt) {
+  _directorCalls++;
+  _musicAudioT -= dt;
+  if (_musicAudioT > 0) return;
+  _musicAudioT = 0.35;
+  let live = 0, boss = false;
+  for (const e of enemies) if (!e.dead) { live++; if (e.def && e.def.boss) boss = true; }
+  const recentHit = Number.isFinite(lastHitAt) ? Math.max(0, game.time - lastHitAt) : Infinity;
+  const st = nextMusicState({
+    gameState: game.state, mode: game.mode, challengeActive: challenge.active,
+    liveEnemies: live, bossActive: boss,
+    emergency: emergencyLight.intensity > 1,
+    muted: AudioSys.muted || musicPaused,
+    recentHit,
+  });
+  AudioSys.setMusicState(st);
+  AudioSys.setAmbientZone(regionAt(player.pos.x, player.pos.z));
+}
+
+function setMusicMuted(m, saveIt = true) {
+  AudioSys.setMuted(m);
+  if (saveIt) { try { localStorage.setItem('hospital-duty-diary.muted', m ? '1' : '0'); } catch (e) {} }
+  const b = document.getElementById('btnMute');
+  if (b) { b.textContent = m ? '🔇 静音' : '🔊 声音'; b.classList.toggle('muted', m); }
+}
 
 /* ---------------- 渲染基础 ---------------- */
 const FORCE_TOUCH = new URLSearchParams(location.search).has('touch'); // ?touch 强制触屏UI（调试）
@@ -3420,6 +3541,7 @@ window.addEventListener('keydown', e => {
   if (e.code === 'KeyF' && !e.repeat && game.state === 'playing') interactNearby();
   if (e.code === 'KeyT' && !e.repeat && game.state === 'playing') startSandboxIncident();
   if (e.code === 'KeyC' && !e.repeat && game.state === 'playing') tryStartChallenge();
+  if (e.code === 'KeyM' && !e.repeat) setMusicMuted(!AudioSys.muted);
   if (game.state === 'playing' && !e.repeat && e.code === 'KeyG') pickupNearbyItem();
   if (game.state === 'playing' && !e.repeat && e.code === 'KeyQ') useEquippedItem();
   if (game.state === 'playing' && !e.repeat && e.code === 'KeyX') dropEquippedItem();
@@ -3549,6 +3671,11 @@ function setupTouchUI() {
   bindBtn($('btnAtk'), () => { if (game.state === 'playing') tryAttack(); });
   bindBtn($('btnSpray'), () => { if (game.state === 'playing') tryExtinguisher(); });
   bindBtn($('btnDodge'), () => { if (game.state === 'playing') tryDodge(); });
+  // B2：触屏清场按钮（桌面 C 键不受影响）与静音按钮接线
+  const chBtn = $('btnChallenge');
+  if (chBtn) chBtn.addEventListener('click', () => { if (game.state === 'playing' && game.mode === 'sandbox') tryStartChallenge(); });
+  const muteBtn = $('btnMute');
+  if (muteBtn) muteBtn.addEventListener('click', () => { AudioSys.init(); setMusicMuted(!AudioSys.muted); });
 
   // 一个情境动作键处理物品、交谈、护理和自由活动突发。
   const actionBtn = $('btnInteract');
@@ -3684,6 +3811,12 @@ function soundPanAt(pos) {
   if (Math.abs(dx) + Math.abs(dz) < 0.001) return 0;
   return clamp(Math.sin(angleDiff(camYaw, Math.atan2(dx, dz))), -0.88, 0.88);
 }
+// B2 空间声：距离衰减 0..1（贴身=1），10 米外基本听不见，5 米内清晰。
+function soundDistAt(pos) {
+  const d = Math.hypot(pos.x - player.pos.x, pos.z - player.pos.z);
+  return clamp(1 - d / 11, 0.06, 1);
+}
+function soundAt(pos) { return { pan: soundPanAt(pos), dist: soundDistAt(pos) }; }
 
 function tryAttack() {
   // 闪避/喷射/硬直中按下的攻击记入短缓冲，状态结束立刻出手（手感不丢指令）
@@ -3883,7 +4016,8 @@ function doPlayerHit(step) {
     player.combo++;
     player.comboT = 3;
     player.maxCombo = Math.max(player.maxCombo, player.combo);
-    AudioSys.hit((w || rageSmash) ? 1.4 : (heavy ? 1.2 : 1), kind, soundTarget ? soundPanAt(soundTarget.pos) : 0);
+    AudioSys.hit((w || rageSmash) ? 1.4 : (heavy ? 1.2 : 1), kind, soundTarget ? soundPanAt(soundTarget.pos) : 0, soundTarget ? soundDistAt(soundTarget.pos) : 1);
+    lastHitAt = game.time;
     AudioSys.combo(player.combo);
     if (heavy) AudioSys.finisher();
     addRage(w ? 12 : 8);
@@ -4196,7 +4330,7 @@ function hitAmbientNPC(npc, dir, dmg, knock) {
   npc.fearT = 3.2;
   npc.waitT = 0;
   npc.pos.addScaledVector(dir, Math.min(0.65, knock * 0.08));
-  AudioSys.hurt(soundPanAt(npc.pos));
+  AudioSys.hurt(soundPanAt(npc.pos), soundDistAt(npc.pos));
   remember(npc.brain, 'hit', game.time, '被玩家攻击');
   npc.provokeAttack = true;
   // 目击传播：附近其他 NPC 记住此事并进入恐惧
@@ -4572,7 +4706,7 @@ function handleNpcReactionEvent(npc, ev) {
   if (ev.type === 'npc.warned') {
     AudioSys.ding(520);
   } else if (ev.type === 'npc.becameHostile') {
-    AudioSys.thud(soundPanAt(npc.pos));
+    AudioSys.thud(soundPanAt(npc.pos), soundDistAt(npc.pos));
     showBanner('有人被惹火了', npc.name + ' 开始敌对', 1800);
   } else if (ev.type === 'npc.calledHelp') {
     AudioSys.ding(760);
@@ -4709,7 +4843,7 @@ function handlePushableEvent(ev) {
     npc.pos.z += ev.dir.z * pushDist;
     const [tx, tz] = trimAt(npc.pos.x, npc.pos.z, 0.55);
     npc.pos.set(tx, 0, tz);
-    AudioSys.hurt(soundPanAt(npc.pos));
+    AudioSys.hurt(soundPanAt(npc.pos), soundDistAt(npc.pos));
     if (ramDef) {
       const dir = new THREE.Vector3(ev.dir.x, 0, ev.dir.z);
       hitAmbientNPC(npc, dir, Math.round(ramDef.ramDamage * 0.55), ramDef.ramKnock);
@@ -4723,7 +4857,7 @@ function handlePushableEvent(ev) {
       const dmg = ramDef ? Math.round(ramDef.ramDamage * (0.75 + strength * 0.5)) : Math.round(10 + strength * 16);
       const knock = ramDef ? ramDef.ramKnock * (0.6 + strength * 0.5) : 2 + strength * 2;
       hitEnemy(enemy, dmg, dir, knock, !!ramDef, false);
-      AudioSys.hit(0.8 + strength * 0.5, 'metal', soundPanAt(enemy.pos));
+      AudioSys.hit(0.8 + strength * 0.5, 'metal', soundPanAt(enemy.pos), soundDistAt(enemy.pos));
     }
   }
   // 撞到人给玩家一个直接反馈：轻震屏幕 + 撞击声 + 浮字；只在力度足够时给，避免连蹭刷屏
@@ -4731,7 +4865,7 @@ function handlePushableEvent(ev) {
   if (strength >= 0.35 && game.time - lastBumpFxT > 0.4) {
     lastBumpFxT = game.time;
     shake(0.25 + strength * 0.55 + (grabbedProp ? 0.35 : 0));
-    AudioSys.hit(0.7 + strength * 0.8 + (grabbedProp ? 0.4 : 0), 'metal', soundPanAt(npc ? npc.pos : player.pos));
+    AudioSys.hit(0.7 + strength * 0.8 + (grabbedProp ? 0.4 : 0), 'metal', soundPanAt(npc ? npc.pos : player.pos), soundDistAt(npc ? npc.pos : player.pos));
     const who = npc ? npc.name : '路人';
     centerPopup(grabbedProp ? `撞飞 ${who}！` : (strength > 0.65 ? `撞到 ${who}！` : `碰到 ${who}`), (strength > 0.65 || grabbedProp) ? 'crit' : 'small', 900);
     ui.vignette.style.opacity = Math.max(parseFloat(ui.vignette.style.opacity || 0), 0.18 + strength * 0.22);
@@ -4919,7 +5053,7 @@ function hitEnemy(e, dmg, dir, knock, heavy = false, fromSpray = false, weaponEf
       e.stateT = 0.92;
       e.knockdownCd = 3.8;
       e.rig.koStars.visible = false;
-      AudioSys.thud(soundPanAt(e.pos));
+      AudioSys.thud(soundPanAt(e.pos), soundDistAt(e.pos));
     }
   }
 }
@@ -4931,7 +5065,7 @@ function killEnemy(e, dir) {
   e.state = 'down';
   e.stateT = 0;
   e.knock.addScaledVector(dir, 5);
-  AudioSys.thud(soundPanAt(e.pos));
+  AudioSys.thud(soundPanAt(e.pos), soundDistAt(e.pos));
   AudioSys.ding(rand(700, 900));
   for (let i = 0; i < 12; i++) emit(downPuffs, e.pos.clone().setY(0.5), new THREE.Vector3(rand(-1, 1), rand(0.5, 2), rand(-1, 1)), rand(1, 2.5), 0.5, rand(0.4, 0.8), 2);
   game.score += e.def.score;
@@ -4944,7 +5078,7 @@ function killEnemy(e, dir) {
   }
   lastKillTime = game.time;
   scorePopup(pop, e.pos.clone().setY(1.6), e.def.boss ? 'gold' : '');
-  AudioSys.hit(e.def.boss ? 1.5 : 1.1, 'heavy');
+        AudioSys.thud(soundPanAt(e.pos), soundDistAt(e.pos));
   kickCam(dir, e.def.boss ? 0.12 : 0.06);
   shake(e.def.boss ? 2.2 : 1);
   hitStop(e.def.boss ? 0.12 : 0.05);
@@ -5817,10 +5951,13 @@ function showResult(win, crosses, comboBonus) {
 function togglePause() {
   if (game.state === 'playing') {
     game.state = 'paused';
+    musicPaused = true;
+    AudioSys.setMusicState(musicPaused ? 'off' : AudioSys.musicState);
     showBanner('已暂停', '按 P 或点击画面继续', 999999);
     document.exitPointerLock && document.exitPointerLock();
   } else if (game.state === 'paused') {
     game.state = 'playing';
+    musicPaused = false;
     ui.banner.classList.remove('show');
     canvas.requestPointerLock && canvas.requestPointerLock();
   }
@@ -5859,6 +5996,7 @@ function loop() {
       updateStoryFlow(dt);
       updateTasks(dt);
       updateChallengeTick(dt);
+      updateMusicDirector(dt);
       updateTaskHUD();
       updatePoints(spray, dt);
       updatePoints(puffs, dt);
@@ -5931,6 +6069,7 @@ function loop() {
       hurt: Math.min(1, parseFloat(ui.vignette.style.opacity || 0) / 0.65),
       emergency: emergencyLight.intensity > 1 ? 1 : 0,
       rage: player.rage / 100,
+      music: AudioSys.musicState === 'boss' ? 0.6 : AudioSys.musicState === 'combat' ? 0.4 : AudioSys.musicState === 'alert' ? 0.2 : 0,
     });
     postfx.render(rawDt);
   } else {
@@ -5999,6 +6138,7 @@ if (new URLSearchParams(window.location.search).get('test') === '1') {
         props: pushables.list().map(p => ({ id: p.id, kind: p.kind, x: p.x, z: p.z, grabbed: !!pushables.grabbed && pushables.grabbed.id === p.id, rideSpeed: (pushables.props.find(q => q.id === p.id) || { def: {} }).def.rideSpeed || 1 })),
         loadout: carriedItems.map((it, i) => ({ slot: i + 1, id: it.def.id, name: it.def.name, carryable: isCarryable(it.def), charges: it.charges, maxCharges: it.maxCharges, refillT: it.refillT })),
         selectedSlot: selectedCarrySlot,
+        music: AudioSys.musicSnapshot(),
         handMesh: player.equippedItem ? {
           id: player.equippedItem.def.id, carried: !!player.equippedItem.carried, shape: player.equippedItem.def.shape,
           visible: !!player.equippedItem.mesh.visible,
@@ -6030,6 +6170,7 @@ if (new URLSearchParams(window.location.search).get('test') === '1') {
     setChallengeTime(seconds) {
       if (challenge.active && Number.isFinite(seconds)) challenge.timeLeft = Math.max(challenge.timeLeft, seconds);
     },
+    setMusicMuted(m) { setMusicMuted(m); },
     setPlayer(x, z, yaw) {
       player.pos.set(x, 0, z);
       if (Number.isFinite(yaw)) { player.yaw = yaw; camYaw = yaw; }
@@ -6071,12 +6212,15 @@ setupStartScreen();
 ui.overlay.style.display = 'flex';
 $('btnStart').onclick = () => {
   AudioSys.init();
+  setMusicMuted(localStorage.getItem('hospital-duty-diary.muted') === '1', false);
   startGame();
 };
 $('btnSandbox').onclick = () => {
   AudioSys.init();
+  setMusicMuted(localStorage.getItem('hospital-duty-diary.muted') === '1', false);
   startGame('sandbox');
 };
+{ try { setMusicMuted(localStorage.getItem('hospital-duty-diary.muted') === '1', false); } catch (e) {} }
 
 
 loop();
