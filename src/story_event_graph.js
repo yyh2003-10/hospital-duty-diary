@@ -423,6 +423,73 @@ export function abortEvent(runtime, reason = 'aborted') {
   return { eventId: instance.eventId, reason };
 }
 
+const REGION_LABELS = {
+  inpatient: '住院区', rehabilitation: '康复区', outpatient: '门诊区', emergency: '急诊区',
+  nursing_station: '护士站', treatment: '处置区', imaging: '影像区', cafeteria: '食堂',
+};
+
+// 选项为何不可选：复刻 requiresMet 的每一项检查并给出玩家看得懂的原因
+export function choiceLockReason(runtime, choice, ctx = {}) {
+  const req = choice && choice.requires;
+  if (!req) return '';
+  const now = ctx.now != null ? ctx.now : runtime.time;
+  const region = ctx.region || (runtime.active && runtime.active.region) || null;
+  if (req.region && req.region.length && (!region || !req.region.includes(region))) return '不在对应区域';
+  if (req.actors && req.actors.length) {
+    const present = (ctx.actors || []).map(a => a.identity || a.role || '');
+    if (!req.actors.some(k => present.includes(k))) return '附近没有对应的人';
+  }
+  if (req.flags) for (const k in req.flags) if (runtime.flags[k] !== req.flags[k]) return '前置条件不满足';
+  if (req.notFlags) for (const k of req.notFlags) if (runtime.flags[k]) return '前置条件不满足';
+  if (req.minAlert != null && runtime.alert < req.minAlert) return `警戒过低（需 ≥${Math.round(req.minAlert * 100)}%）`;
+  if (req.maxAlert != null && runtime.alert > req.maxAlert) return `警戒过高（需 ≤${Math.round(req.maxAlert * 100)}%）`;
+  if (req.minBumps != null && runtime.counters.bumps < req.minBumps) return '还没发生过推撞';
+  const rel = runtime.relations.player || 0;
+  if (req.minRelation != null && rel < req.minRelation) return '关系太差，对方不接受';
+  if (req.maxRelation != null && rel > req.maxRelation) return '关系太好，不需要这样';
+  if (req.after) {
+    const last = [...runtime.history].reverse().find(h => h.eventId === req.after);
+    if (!last) return '前置事件还没发生过';
+    if (req.afterSeconds != null && now - last.at < req.afterSeconds) return '前置事件刚结束，稍等';
+  }
+  if (req.event) {
+    const rec = runtime.recent[req.event];
+    const window = req.eventWindow != null ? req.eventWindow : 8;
+    if (!rec || now - rec.at > window) return '时机已过';
+  }
+  return '';
+}
+
+// 给界面用：每个选项标上锁定状态与原因
+export function availableChoices(runtime, def, ctx = {}) {
+  const effCtx = { ...ctx, region: ctx.region || (runtime.active && runtime.active.region) || null };
+  return (def.choices || []).map(c => {
+    const lockReason = choiceLockReason(runtime, c, effCtx);
+    return { ...c, locked: !!lockReason, lockReason };
+  });
+}
+
+const pct = v => (v > 0 ? '+' : '') + Math.round(v * 100);
+
+// 后果预览短句：关系 / 警戒 / 区域状态；空后果返回空串
+export function effectSummary(effects = {}) {
+  const parts = [];
+  if (effects.relation) parts.push(`关系 ${pct(effects.relation)}`);
+  if (effects.alert) parts.push(`警戒 ${pct(effects.alert)}`);
+  if (effects.regionState) {
+    for (const rid in effects.regionState) {
+      const label = REGION_LABELS[rid] || rid;
+      const st = effects.regionState[rid];
+      parts.push(`${label}：${st == null ? '恢复正常' : st}`);
+    }
+  }
+  return parts.join(' · ');
+}
+
+export function choicePreview(choice) {
+  return effectSummary((choice && choice.effects) || {});
+}
+
 export function storySummary(runtime) {
   return {
     alert: runtime.alert,

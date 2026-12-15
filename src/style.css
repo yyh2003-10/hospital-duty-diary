@@ -256,6 +256,9 @@
   transition: transform .12s, border-color .12s, background .12s;
 }
 .scBtn:hover, .scBtn:focus-visible { background: #eef6f2; border-color: #6aa08e; transform: translateY(-1px); }
+/* C3：锁定处理项灰显不可点 */
+.scBtn.scLocked, .scBtn.scLocked:hover { background: #e8e6df; border-color: #b9b4a4; color: #8a8574; cursor: not-allowed; transform: none; opacity: .75; }
+.scBtn.scLocked .scKey { border-color: #b9b4a4; color: #8a8574; }
 .scKey {
   flex: 0 0 26px; height: 26px; line-height: 22px; text-align: center;
   border: 2px solid #8aa89c; border-radius: 6px; font-weight: 700; font-size: 13px; color: #40605a;

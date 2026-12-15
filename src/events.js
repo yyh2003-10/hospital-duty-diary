@@ -1,6 +1,7 @@
 // 事件系统：可重复触发、细节随机的突发事件状态机。纯逻辑，不依赖 THREE / DOM。
 // 生命周期：idle → active(stage0 酝酿 → stage1 升级) → done(result)
-// result: 'peaceful'（玩家提前安抚化解）| 'violent'（放任升级，刷敌人）| 'expired'（无战斗类自然结束）
+// result: 'peaceful'（安抚/递咖啡化解）| 'departed'（暂时离开）| 'violent'（放任升级，刷敌人）| 'expired'（无战斗类自然结束）
+// C3：战斗类事件可多方式处理（安抚耗体力 / 递咖啡耗补给 / 离开无奖励但冷却减半），见 EVENT_HANDLINGS
 // 结局写入 mgr.log，供后续对白 / NPC 态度查询。
 
 export const EVENT_DEFS = {
@@ -48,12 +49,50 @@ export const EVENT_DEFS = {
   },
 };
 
+// 战斗类事件的处理方式：各有成本与收益；locked 判断在 eventHandlingOptions（纯逻辑）
+// ctx = { stamina, hasCoffee }
+export const EVENT_HANDLINGS = {
+  pacify: { id: 'pacify', label: '上前安抚', result: 'peaceful', score: 50, staminaCost: 15 },
+  offer_drink: { id: 'offer_drink', label: '递上值班咖啡', result: 'peaceful', score: 35, coffeeCost: 1 },
+  leave: { id: 'leave', label: '暂时离开', result: 'departed', score: 0, cooldownFactor: 0.5 },
+};
+
+export function eventHandlingOptions(ev, ctx = {}) {
+  const def = ev && EVENT_DEFS[ev.defId];
+  if (!def || !def.combat) return [];
+  const pacifyLocked = !(Number(ctx.stamina) >= EVENT_HANDLINGS.pacify.staminaCost);
+  const drinkLocked = !ctx.hasCoffee;
+  return [
+    { id: 'pacify', label: '上前安抚 · 体力-15 · +50 分', locked: pacifyLocked, lockReason: pacifyLocked ? '体力不足（需 15）' : '' },
+    { id: 'offer_drink', label: '递上值班咖啡 · 消耗 1 次 · +35 分', locked: drinkLocked, lockReason: drinkLocked ? '没有可用的值班咖啡' : '' },
+    { id: 'leave', label: '暂时离开 · 无奖励 · 事件冷却减半', locked: false, lockReason: '' },
+  ];
+}
+
+// 按处理方式了解决事件：校验锁定条件，记结局后同样走 hooks.onEnd 世界反馈
+export function resolveEventHandling(mgr, ev, handlingId, t, hooks, ctx = {}) {
+  if (!ev || ev.state !== 'active') return { ok: false, reason: 'inactive' };
+  const def = EVENT_DEFS[ev.defId];
+  if (!def || !def.combat) return { ok: false, reason: 'not-combat' };
+  const h = EVENT_HANDLINGS[handlingId];
+  if (!h) return { ok: false, reason: 'unknown-handling' };
+  const opt = eventHandlingOptions(ev, ctx).find(o => o.id === handlingId);
+  if (!opt || opt.locked) return { ok: false, reason: 'locked', lockReason: opt ? opt.lockReason : '' };
+  finishEvent(mgr, ev, h.result, t, handlingId);
+  if (handlingId === 'leave') {
+    const cur = mgr.cooldowns[ev.defId];
+    mgr.cooldowns[ev.defId] = Math.min(cur != null ? cur : def.cooldown, def.cooldown * h.cooldownFactor);
+  }
+  if (hooks && hooks.onEnd) hooks.onEnd(ev);
+  return { ok: true, handling: handlingId, result: h.result, scoreDelta: h.score };
+}
+
 export function createEventManager() {
   return {
     events: [],
     cooldowns: {},
     log: [],
-    stats: { peaceful: 0, violent: 0, expired: 0 },
+    stats: { peaceful: 0, violent: 0, expired: 0, handled: 0, left: 0 },
     autoT: 14,
   };
 }
@@ -78,22 +117,21 @@ export function triggerEvent(mgr, defId, t, hooks) {
   return ev;
 }
 
-// 玩家安抚：仅战斗类事件在升级前有效；结局同样走 hooks.onEnd 世界反馈
+// 玩家安抚（旧入口，保留兼容）：等价于 pacify 处理方式，不查体力（成本由主循环在菜单入口处理）
 export function pacifyEvent(mgr, ev, t, hooks) {
-  if (!ev || ev.state !== 'active') return false;
-  const def = EVENT_DEFS[ev.defId];
-  if (!def.combat) return false;
-  finishEvent(mgr, ev, 'peaceful', t);
-  if (hooks && hooks.onEnd) hooks.onEnd(ev);
-  return true;
+  return resolveEventHandling(mgr, ev, 'pacify', t, hooks, { stamina: 999 }).ok;
 }
 
-function finishEvent(mgr, ev, result, t) {
+function finishEvent(mgr, ev, result, t, handling = null) {
+  const h = handling && EVENT_HANDLINGS[handling];
   ev.state = 'done';
   ev.result = result;
+  ev.handling = handling;
+  ev.scoreDelta = h ? h.score : 0;
   ev.endT = t;
-  mgr.log.push({ defId: ev.defId, result, t, detail: ev.detail });
-  if (result === 'peaceful') mgr.stats.peaceful++;
+  mgr.log.push({ defId: ev.defId, result, handling, t, detail: ev.detail });
+  if (result === 'peaceful') { mgr.stats.peaceful++; if (handling) mgr.stats.handled++; }
+  else if (result === 'departed') mgr.stats.left++;
   else if (result === 'violent') mgr.stats.violent++;
   else mgr.stats.expired++;
 }

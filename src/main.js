@@ -3,13 +3,13 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkinnedModel } from 'three/addons/utils/SkeletonUtils.js';
 import { AV, L, STORY, AMBIENT_DEFS, CROWD_DEFS, ENEMY_DEFS, FAMILY_NAMES, PLACES, TASKS, EVENT_TEXT, ITEM_DEFS } from './data.js';
 import { createBrain, remember, tickBrain, decide, lineFor } from './npc.js';
-import { createEventManager, triggerEvent, pacifyEvent, updateEvents, eventAt, eventsLogOf, EVENT_DEFS } from './events.js';
+import { createEventManager, triggerEvent, pacifyEvent, resolveEventHandling, eventHandlingOptions, updateEvents, eventAt, eventsLogOf, EVENT_DEFS } from './events.js';
 import { CORRIDOR_HALF_W, CORRIDOR_HALF_L, WALL_H, CROSS_HALF_L, CROSS_HALF_W, CROSS_Z, CROSS_CORRIDORS, crossCorridorRects, crossCorridorAt, ROOMS, roomWalkRect, doorWall } from './config.js';
 import { lineBlocked, routeTo, blockRoomWallCrossing } from './nav.js';
 import { createPushableSystem } from './pushables.js';
 import { createReaction, feedReactionEvent, updateReaction, forceDeescalate } from './npc_reactions.js';
 import { identityForRole } from './npc_profiles.js';
-import { createStoryRuntime, noteSharedEvent, selectEvent, startEvent, resolveChoice } from './story_event_graph.js';
+import { createStoryRuntime, noteSharedEvent, selectEvent, startEvent, resolveChoice, availableChoices, effectSummary, storySummary } from './story_event_graph.js';
 import { animateEnemyWalk, animateEnemyStagger, animateEnemyBlock } from './enemy_motion.js';
 import { nextTaskOptions as nextTaskIndices } from './task_flow.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -4313,10 +4313,7 @@ function interactNearby() {
     return;
   }
   if (ev && EVENT_DEFS[ev.defId].combat) {
-    if (pacifyEvent(eventMgr, ev, game.time, eventHooks())) {
-      showBanner('安抚成功', ev.detail.name + ' 被劝住了', 2000);
-      AudioSys.ding(880);
-    }
+    openEventHandling(ev);
     return;
   }
   const npc = nearestAmbientNPC();
@@ -4474,7 +4471,7 @@ function updateAmbientLabels() {
     ui.contextHint.innerHTML = `<b>${talkKey}</b> 抓住 ${grabTarget.label}（移速提升 · 撞击更强）`;
     ui.contextHint.classList.add('show');
   } else if (ev && EVENT_DEFS[ev.defId].combat && game.state === 'playing') {
-    ui.contextHint.innerHTML = `<b>${talkKey}</b> 安抚 ${ev.detail.name}（${ev.title}）`;
+    ui.contextHint.innerHTML = `<b>${talkKey}</b> 处理 ${ev.detail.name}（${ev.title} · 安抚/递咖啡/离开）`;
     ui.contextHint.classList.add('show');
   } else if (npc && game.state === 'playing') {
     ui.contextHint.innerHTML = `<b>${talkKey}</b> 与 ${npc.name} 说话`;
@@ -4502,6 +4499,9 @@ let storyChoiceOpen = false;
 let choiceDef = null;
 let taskChoiceOptions = null;
 let pendingFollowUp = null;
+// C3：自由突发事件处理菜单（F 打开，安抚/递咖啡/离开）
+let eventChoiceOpen = false;
+let eventChoiceDef = null;
 const choiceUI = { root: null, title: null, body: null, list: null };
 
 // 玩家所在区域：优先用房间 zoneId，走廊按南北段兜底
@@ -4629,12 +4629,14 @@ function openStoryChoice(def, intro) {
   choiceUI.title.textContent = def.title;
   choiceUI.body.textContent = intro;
   choiceUI.list.innerHTML = '';
-  def.choices.forEach((c, i) => {
+  availableChoices(storyRt, def, { region: regionAt(player.pos.x, player.pos.z), actors: storyActors(), now: game.time }).forEach((c, i) => {
     const btn = document.createElement('button');
     btn.className = 'scBtn';
+    btn.disabled = c.locked;
+    btn.classList.toggle('scLocked', c.locked);
     btn.innerHTML = `<span class="scKey">${i + 1}</span><span class="scLabel"></span>`;
-    btn.querySelector('.scLabel').textContent = c.label;
-    btn.onclick = () => chooseStoryOption(i);
+    btn.querySelector('.scLabel').textContent = c.locked ? `${c.label}（${c.lockReason}）` : c.label;
+    btn.onclick = () => { if (c.locked) { AudioSys.ding(240); return; } chooseStoryOption(i); };
     choiceUI.list.appendChild(btn);
   });
   choiceUI.root.classList.add('show');
@@ -4669,6 +4671,7 @@ function handleStoryEvent(ev) {
 }
 
 function chooseStoryOption(index) {
+  if (eventChoiceOpen) { chooseEventHandling(index); return; }
   if (!storyChoiceOpen) return;
   if (taskChoiceOptions) {
     const nextTask = taskChoiceOptions[index];
@@ -4689,12 +4692,19 @@ function chooseStoryOption(index) {
   const def = choiceDef;
   closeStoryChoice();
   if (!isTouch) canvas.requestPointerLock && canvas.requestPointerLock();
-  showBanner(def.title, res.text, 3400);
+  { const sum = effectSummary(res.effects); showBanner(def.title, res.text + (sum ? `（${sum}）` : ''), 3400); }
   if (res.effects.relation) {
     for (const npc of ambientNpcs) {
       if (npc.downT > 0 || npc.pos.distanceTo(player.pos) > 12) continue;
       npc.brain.relations.player = clamp((npc.brain.relations.player || 0) + res.effects.relation * 0.55, -1, 1);
       npc.reaction.threat = clamp(npc.reaction.threat - res.effects.relation * 1.5, 0, 12);
+    }
+  }
+  // C3：选择后果进 NPC 本局记忆，关系变化立刻在后续台词/反应里看得见
+  if (res.effects.relation) {
+    for (const npc of ambientNpcs) {
+      if (npc.downT > 0 || npc.pos.distanceTo(player.pos) > 12) continue;
+      remember(npc.brain, res.effects.relation > 0 ? 'assist' : 'witness', game.time, def.title);
     }
   }
   for (const ev of res.events) {
@@ -4706,6 +4716,78 @@ function chooseStoryOption(index) {
     pendingFollowUp = res.followUp;
     storyTimer = 2.4;
   }
+}
+
+/* C3：自由突发事件的三种处理 —— 安抚(耗体力)/递咖啡(耗补给)/离开(无奖励,冷却减半) */
+function coffeeItemForHandling() {
+  const c = carriedItems.find(it => it.def.id === 'tool_coffee');
+  if (c && c.charges > 0 && c.refillT <= 0) return c;
+  if (player.equippedItem && player.equippedItem.def.id === 'tool_coffee') return player.equippedItem;
+  return c || null;
+}
+function eventHandlingContext() {
+  const c = coffeeItemForHandling();
+  return { stamina: player.stamina, hasCoffee: !!(c && c.charges > 0 && c.refillT <= 0) };
+}
+function spendCoffeeForHandling() {
+  const c = coffeeItemForHandling();
+  if (!c || c.charges <= 0) return false;
+  if (player.equippedItem === c) consumeEquippedItem();
+  else { c.charges = Math.max(0, c.charges - 1); if (c.charges <= 0) c.refillT = refillTimeFor(c.def); updateGearHUD(); }
+  return true;
+}
+function openEventHandling(ev) {
+  eventChoiceDef = ev;
+  eventChoiceOpen = true;
+  storyChoiceOpen = true;
+  game.state = 'choice';
+  if (!choiceUI.root) buildChoiceUI();
+  choiceUI.title.textContent = ev.title + ' · 如何处理？';
+  choiceUI.body.textContent = ev.detail.desc + ' ' + (ev.stage >= 1 ? ev.detail.escalate : ev.detail.line);
+  choiceUI.list.innerHTML = '';
+  eventHandlingOptions(ev, eventHandlingContext()).forEach((o, i) => {
+    const btn = document.createElement('button');
+    btn.className = 'scBtn';
+    btn.disabled = o.locked;
+    btn.classList.toggle('scLocked', o.locked);
+    btn.innerHTML = `<span class="scKey">${i + 1}</span><span class="scLabel"></span>`;
+    btn.querySelector('.scLabel').textContent = o.locked ? `${o.label}（${o.lockReason}）` : o.label;
+    btn.onclick = () => chooseEventHandling(i);
+    choiceUI.list.appendChild(btn);
+  });
+  choiceUI.root.classList.add('show');
+  document.exitPointerLock && document.exitPointerLock();
+  AudioSys.ding(620);
+}
+function closeEventHandling() {
+  eventChoiceOpen = false;
+  eventChoiceDef = null;
+  storyChoiceOpen = false;
+  if (choiceUI.root) choiceUI.root.classList.remove('show');
+  if (game.state === 'choice') game.state = 'playing';
+}
+// 返回 true 表示已处理并关闭菜单；锁定项不处理（菜单保持打开）
+function chooseEventHandling(index) {
+  if (!eventChoiceOpen || !eventChoiceDef) return false;
+  const ev = eventChoiceDef;
+  const opts = eventHandlingOptions(ev, eventHandlingContext());
+  const opt = opts[index];
+  if (!opt || opt.locked) { AudioSys.ding(240); return false; }
+  const ctx = eventHandlingContext();
+  closeEventHandling();
+  if (!isTouch) canvas.requestPointerLock && canvas.requestPointerLock();
+  const res = resolveEventHandling(eventMgr, ev, opt.id, game.time, eventHooks(), ctx);
+  if (!res.ok) return false;
+  if (opt.id === 'pacify') {
+    player.stamina = Math.max(0, player.stamina - 15);
+    showBanner('安抚成功', ev.detail.name + ' 被劝住了 · 体力-15', 2000);
+  } else if (opt.id === 'offer_drink') {
+    spendCoffeeForHandling();
+    showBanner('递上咖啡', ev.detail.name + ' 缓和下来 · 消耗值班咖啡 1 次', 2200);
+  } else {
+    showBanner('暂时离开', '你先离开了这片区域 · 无奖励，事件冷却减半', 2000);
+  }
+  return true;
 }
 
 function handleNpcReactionEvent(npc, ev) {
@@ -4958,9 +5040,10 @@ function eventHooks() {
         return;
       }
       if (ev.result === 'peaceful') {
-        showBark({ name: ev.detail.name }, ev.detail.calm);
-        game.score += 50;
-        scorePopup('+50 化解冲突', player.pos.clone().setY(1.8));
+        showBark({ name: ev.detail.name }, ev.handling === 'offer_drink' ? '……谢谢，我喝一口，好点多了。' : ev.detail.calm);
+        const pts = ev.scoreDelta || 50;
+        game.score += pts;
+        scorePopup(`+${pts} 化解冲突`, player.pos.clone().setY(1.8));
         for (const npc of ambientNpcs) {
           if (npc.downT > 0) continue;
           if (npc.pos.distanceTo(new THREE.Vector3(ev.pos.x, 0, ev.pos.z)) < 8) remember(npc.brain, 'assist', game.time, ev.title);
@@ -4973,6 +5056,15 @@ function eventHooks() {
         for (const npc of ambientNpcs) {
           if (npc.downT > 0) continue;
           if (npc.pos.distanceTo(new THREE.Vector3(ev.pos.x, 0, ev.pos.z)) < 8) remember(npc.brain, 'witness', game.time, ev.title);
+        }
+      } else if (ev.result === 'departed') {
+        showBark({ name: ev.detail.name }, '……你就这么走了？算了，我自己去说。');
+        for (const npc of ambientNpcs) {
+          if (npc.downT > 0) continue;
+          if (npc.pos.distanceTo(new THREE.Vector3(ev.pos.x, 0, ev.pos.z)) < 8) {
+            npc.brain.relations.player = clamp((npc.brain.relations.player || 0) - 0.12, -1, 1);
+            remember(npc.brain, 'calm', game.time, '离开了「' + ev.title + '」现场');
+          }
         }
       } else {
         showBark({ name: ev.detail.name }, ev.detail.calm);
@@ -5863,6 +5955,7 @@ function resetGame() {
   Object.assign(storyRt, createStoryRuntime());
   storyTimer = 16;
   pendingFollowUp = null;
+  if (eventChoiceOpen) closeEventHandling();
   if (storyChoiceOpen) closeStoryChoice();
   for (const p of papers) { p.life = 0; p.mesh.visible = false; }
   for (const it of starPool) { it.life = 0; it.spr.visible = false; }
@@ -6167,7 +6260,7 @@ function setupStartScreen() {
   const tip = $('ctrlTip');
   if (tip) tip.innerHTML = isTouch
     ? '横屏游玩 · 左侧摇杆移动，推至外圈奔跑 · 右侧滑动转视角 · 点底部装备栏切换随身武器 · 情境键互动/拾取/使用/抓住设备'
-    : '自由活动：WASD 移动 · F 交谈 / 抓住推车·理疗仪 · 1-9 / Tab 切换随身武器 · T 突发事件 · C 限时清场 · G 拾取 / Q 使用';
+    : '自由活动：WASD 移动 · F 交谈 / 处理突发事件（安抚·递咖啡·离开）/ 抓住推车·理疗仪 · 1-9 / Tab 切换随身武器 · T 突发事件 · C 限时清场 · G 拾取 / Q 使用';
   // B1：开始界面显示本地最佳记录，并可一键清除
   const clearBtn = $('btnClearSave');
   if (clearBtn) clearBtn.onclick = (e) => {
@@ -6191,8 +6284,12 @@ if (new URLSearchParams(window.location.search).get('test') === '1') {
           equipped: player.equippedItem ? player.equippedItem.def.id : null,
         },
         enemies: enemies.map(e => ({ id: e.id, type: e.type, name: e.name, hp: e.hp, dead: e.dead, x: e.pos.x, z: e.pos.z })),
-        activeEvents: eventMgr.events.filter(e => e.state === 'active').map(e => ({ defId: e.defId, stage: e.stage, stageT: e.stageT })),
-        eventLog: eventMgr.log.map(l => ({ defId: l.defId, result: l.result })),
+        activeEvents: eventMgr.events.filter(e => e.state === 'active').map(e => ({ defId: e.defId, stage: e.stage, stageT: e.stageT, x: e.pos.x, z: e.pos.z })),
+        eventLog: eventMgr.log.map(l => ({ defId: l.defId, result: l.result, handling: l.handling || null })),
+        eventStats: { ...eventMgr.stats },
+        eventHandling: { open: eventChoiceOpen, defId: eventChoiceDef ? eventChoiceDef.defId : null },
+        story: { ...storySummary(storyRt), active: storyRt.active ? storyRt.active.eventId : null },
+        npcs: ambientNpcs.map(n => ({ name: n.name, relation: n.brain.relations.player || 0, emotion: n.brain.emotion, memory: n.brain.memory.slice(-3).map(m => m.type), reaction: n.reaction.state, threat: n.reaction.threat })),
         challenge: {
           active: challenge.active, defId: challenge.def ? challenge.def.id : null,
           killed: challenge.killed, spawned: challenge.spawned, timeLeft: challenge.timeLeft, result: challenge.result,
@@ -6223,6 +6320,15 @@ if (new URLSearchParams(window.location.search).get('test') === '1') {
       sandboxIncidentT = 14;
       return !!triggerEvent(eventMgr, id, game.time, eventHooks());
     },
+    triggerStoryEvent(id) {
+      if (game.state !== 'playing' && game.state !== 'choice') return false;
+      const started = startEvent(storyRt, id, { region: regionAt(player.pos.x, player.pos.z), actors: storyActors(), now: game.time });
+      if (!started) return false;
+      openStoryChoice(started.def, started.intro);
+      return true;
+    },
+    setStoryAlert(v) { if (Number.isFinite(v)) storyRt.alert = Math.max(0, Math.min(1, v)); },
+    noteStoryBump() { noteSharedEvent(storyRt, { type: 'prop.bumpedNpc', npcId: 'test' }, game.time); },
     advanceEvents(seconds) {
       for (let s = 0; s < seconds; s += 0.2) {
         game.time += 0.2;
