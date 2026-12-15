@@ -15,6 +15,7 @@ import { nextTaskOptions as nextTaskIndices } from './task_flow.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { createPostFX, detectQualityTier } from './postfx.js';
 import { createAtmosphere, zoneTintColor } from './atmosphere.js';
+import { installTestHooks } from './testhooks.js';
 import { CHALLENGE_DEFS, createChallenge, nextChallengeDef, startChallenge, registerKill, updateChallenge } from './challenge.js';
 import { loadRecord, saveRecord, recordRun, recordChallenge, clearRecord, formatRecord, createEmptyRecord } from './save.js';
 
@@ -5128,7 +5129,7 @@ function updateChallengeTick(dt) {
     game.score += def.reward;
     game.challengeWon = true;
     addRage(def.rage || 0);
-    record = recordChallenge(record);
+    record = recordChallenge(record, game.score);
     saveRecord(saveStore, record);
     showBanner('清场完成！', `+${def.reward} 分 · 怒气 +${def.rage}`, 1800);
     centerPopup(`限时清场完成 +${def.reward}`, 'gold', 1400);
@@ -5667,6 +5668,63 @@ function setupStartScreen() {
     clearBtn.textContent = '已清除';
   };
   refreshSaveRecord();
+}
+
+/* ---------------- 测试辅助（仅 ?test=1 时安装，正常游玩不启用） ---------------- */
+if (new URLSearchParams(window.location.search).get('test') === '1') {
+  installTestHooks({
+    snapshot() {
+      return {
+        state: game.state, mode: game.mode, score: game.score, time: game.time,
+        player: {
+          hp: player.hp, stamina: player.stamina, energyT: player.energyT, rage: player.rage,
+          state: player.state, x: player.pos.x, z: player.pos.z, yaw: player.yaw,
+          equipped: player.equippedItem ? player.equippedItem.def.id : null,
+        },
+        enemies: enemies.map(e => ({ id: e.id, type: e.type, name: e.name, hp: e.hp, dead: e.dead, x: e.pos.x, z: e.pos.z })),
+        activeEvents: eventMgr.events.filter(e => e.state === 'active').map(e => ({ defId: e.defId, stage: e.stage, stageT: e.stageT })),
+        eventLog: eventMgr.log.map(l => ({ defId: l.defId, result: l.result })),
+        challenge: {
+          active: challenge.active, defId: challenge.def ? challenge.def.id : null,
+          killed: challenge.killed, spawned: challenge.spawned, timeLeft: challenge.timeLeft, result: challenge.result,
+        },
+        items: worldItems.map(it => ({ id: it.def.id, x: it.x, z: it.z, taken: it.taken, refillT: it.refillT })),
+      };
+    },
+    triggerSandboxEvent(id) {
+      if (game.state !== 'playing' || game.mode !== 'sandbox' || !EVENT_DEFS[id]) return false;
+      eventMgr.autoT = 600; // 测试期间关闭随机自动事件，避免干扰断言
+      sandboxIncidentT = 14;
+      return !!triggerEvent(eventMgr, id, game.time, eventHooks());
+    },
+    advanceEvents(seconds) {
+      for (let s = 0; s < seconds; s += 0.2) {
+        game.time += 0.2;
+        updateEvents(eventMgr, game.time, 0.2, eventHooks());
+      }
+    },
+    advanceChallenge(seconds) {
+      for (let s = 0; s < seconds; s += 0.2) updateChallengeTick(0.2);
+    },
+    setPlayer(x, z, yaw) {
+      player.pos.set(x, 0, z);
+      if (Number.isFinite(yaw)) { player.yaw = yaw; camYaw = yaw; }
+    },
+    setPlayerStats(stats) {
+      if (!stats) return;
+      for (const k of ['hp', 'stamina', 'energyT', 'rage', 'stunT']) if (Number.isFinite(stats[k])) player[k] = stats[k];
+    },
+    placeAtEnemy(id) {
+      const e = enemies.find(en => en.id === id && !en.dead);
+      if (!e) return false;
+      player.pos.set(e.pos.x, 0, e.pos.z);
+      return true;
+    },
+    setEnemyHp(hp) {
+      if (!Number.isFinite(hp)) return;
+      for (const e of enemies) if (!e.dead) e.hp = Math.min(e.hp, hp);
+    },
+  });
 }
 
 initPlayer();

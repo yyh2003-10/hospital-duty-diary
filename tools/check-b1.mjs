@@ -1,12 +1,16 @@
 // B1 检查：限时清场挑战状态机、轻量存档、号贩子/号贩子事件/值班咖啡数据与接线，
-// 外加一次无头浏览器实测：开始界面存档显示与清除、自由活动按 C 触发限时清场、敌人刷出、倒计时递减、无报错。
+// 外加一次无头浏览器端到端实测（?low&test=1，测试辅助只在 ?test=1 启用，按键全部走真实键盘）：
+//   0. 开始界面显示/清除本地最佳记录
+//   1. 号贩子事件（touting）两阶段推进 → 实际刷出 scammer 与 family → 真实 J 键击杀一只号贩子
+//   2. 场景刷出的值班咖啡 → 真实 G 键拾取 → 真实 Q 键使用 → 体力恢复并获得提神状态
+//   3. 自由活动按 C 触发限时清场 → 刷满 6 人 → 真实 J 键逐个击退 → 胜利加分/加怒并写入 localStorage
 import { spawn, execSync } from 'node:child_process';
 import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CHALLENGE_DEFS, createChallenge, nextChallengeDef, startChallenge, registerKill, updateChallenge, challengeHudText } from '../src/challenge.js';
-import { SAVE_KEY, createEmptyRecord, loadRecord, saveRecord, recordRun, recordChallenge, clearRecord, formatRecord } from '../src/save.js';
+import { SAVE_KEY, loadRecord, saveRecord, recordRun, recordChallenge, clearRecord, formatRecord } from '../src/save.js';
 import { ENEMY_DEFS, ITEM_DEFS, EVENT_TEXT } from '../src/data.js';
 import { EVENT_DEFS } from '../src/events.js';
 
@@ -57,12 +61,12 @@ ok('挑战定义合法', CHALLENGE_DEFS.every(d => d.id && d.title && d.time > 0
   rec = recordRun(rec, { score: 420, combo: 5, win: false });
   rec = recordRun(rec, { score: 310, combo: 8, win: true });
   ok('记录保留最高分与最高连击', rec.bestScore === 420 && rec.bestCombo === 8 && rec.runs === 2 && rec.wins === 1);
-  rec = recordChallenge(rec);
-  ok('清场次数累加', rec.challenges === 1);
+  rec = recordChallenge(rec, 800);
+  ok('清场次数累加并刷新最佳分', rec.challenges === 1 && rec.bestScore === 800);
   ok('写入存档', saveRecord(storage, rec) === true && mem.has(SAVE_KEY));
   const back = loadRecord(storage);
-  ok('读回一致', back.bestScore === 420 && back.bestCombo === 8 && back.runs === 2 && back.challenges === 1);
-  ok('格式化显示', formatRecord(back).includes('420') && formatRecord(back).includes('清场 1'));
+  ok('读回一致', back.bestScore === 800 && back.bestCombo === 8 && back.runs === 2 && back.challenges === 1);
+  ok('格式化显示', formatRecord(back).includes('800') && formatRecord(back).includes('清场 1'));
   storage.setItem(SAVE_KEY, '{broken');
   ok('坏数据回退空记录', loadRecord(storage).bestScore === 0);
   const cleared = clearRecord(storage);
@@ -93,12 +97,14 @@ const wiring = [
   ["咖啡效果分支", /effect\.kind === 'energy'[\s\S]{0,160}player\.energyT/.test(mainSrc)],
   ["咖啡提神加速", mainSrc.includes('if (p.energyT > 0) speed *= 1.15')],
   ["结算写入存档", /function showResult[\s\S]{0,200}recordRun\(record,[\s\S]{0,100}saveRecord\(saveStore, record\)/.test(mainSrc)],
+  ["挑战胜利写入存档", /recordChallenge\(record, game\.score\)[\s\S]{0,80}saveRecord\(saveStore, record\)/.test(mainSrc)],
   ["开始界面清除存档", mainSrc.includes("btnClearSave") && htmlSrc.includes('id="btnClearSave"')],
   ["开始界面纪录位", htmlSrc.includes('id="saveRecord"') && htmlSrc.includes('id="ctrlsDesktop"') && htmlSrc.includes('限时清场')],
+  ["测试辅助仅 ?test=1 启用", mainSrc.includes("get('test') === '1'") && mainSrc.includes('installTestHooks({')],
 ];
 for (const [name, pass] of wiring) ok('接线：' + name, pass);
 
-/* ---------- 5. 无头浏览器实测 ---------- */
+/* ---------- 5. 无头浏览器端到端实测 ---------- */
 const b1Port = 5321;
 const sysChrome = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 function freePort() {
@@ -121,6 +127,40 @@ async function waitServer(url) {
   return false;
 }
 const base = `http://127.0.0.1:${b1Port}/`;
+const snap = page => page.evaluate(() => window.__bddTest.snapshot());
+async function waitSnap(page, pred, timeoutMs = 8000, step = 150) {
+  let st = await snap(page);
+  for (let waited = 0; waited < timeoutMs && !pred(st); waited += step) {
+    await page.waitForTimeout(step);
+    st = await snap(page);
+  }
+  return st;
+}
+// 真实 J 键击杀指定敌人：每次先把玩家放到敌人身边（测试条件布置），按 J 后等命中
+// 攻击动画中再按 J 会进入原有输入缓冲/连段队列，因此不必等整段收招结束
+async function killEnemyByKeys(page, id, maxSwings = 7) {
+  for (let swing = 0; swing < maxSwings; swing++) {
+    let st = await snap(page);
+    let target = st.enemies.find(e => e.id === id);
+    if (!target || target.dead) return true;
+    await page.evaluate(eid => {
+      window.__bddTest.setPlayerStats({ hp: 100, stunT: 0 });
+      window.__bddTest.placeAtEnemy(eid);
+    }, id);
+    await page.keyboard.press('KeyJ');
+    const hp0 = target.hp;
+    for (let k = 0; k < 32; k++) {
+      await page.waitForTimeout(150);
+      st = await snap(page);
+      target = st.enemies.find(e => e.id === id);
+      if (!target || target.dead || target.hp < hp0) break;
+    }
+  }
+  const end = await snap(page);
+  const t = end.enemies.find(e => e.id === id);
+  return !t || t.dead;
+}
+
 let browser;
 try {
   if (!(await waitServer(base))) {
@@ -139,12 +179,15 @@ try {
       try { window.localStorage.setItem('hospital-duty-diary.best.v1', JSON.stringify({ bestScore: 1234, bestCombo: 9, runs: 2, wins: 1, challenges: 3 })); } catch (e) {}
     });
     const page = await ctx.newPage();
-    const errors = [], consoleErrors = [];
+    const errors = [], consoleErrors = [], badResponses = [];
     page.on('pageerror', e => errors.push(String(e && e.message || e)));
     page.on('console', m => { if (m.type() === 'error') consoleErrors.push(m.text().slice(0, 200)); });
+    page.on('response', r => { if (r.status() >= 400) badResponses.push(r.url() + ' ' + r.status()); });
 
-    await page.goto(base + '?low', { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await page.goto(base + '?low&test=1', { waitUntil: 'domcontentloaded', timeout: 60000 });
     await page.waitForSelector('#btnSandbox', { state: 'visible', timeout: 60000 });
+
+    /* --- 0. 开始界面记录显示与清除 --- */
     const recText = await page.textContent('#saveRecord');
     ok('开始界面显示本地最佳记录', /1234/.test(recText || '') && /×9/.test(recText || ''), recText);
     await page.click('#btnClearSave');
@@ -154,46 +197,115 @@ try {
     ok('清除按钮清空记录', /暂无/.test(clearedText || '') && storedAfterClear === null, String(clearedText));
 
     await page.click('#btnSandbox');
-    await page.waitForTimeout(600);
-    ok('进入自由活动', (await page.evaluate(() => document.body.classList.contains('playing'))));
-    await page.keyboard.press('KeyC');
-    let title = '';
+    let st = await waitSnap(page, s => s.state === 'playing' && s.mode === 'sandbox', 8000);
+    ok('进入自由活动', st.state === 'playing' && st.mode === 'sandbox');
+
+    /* --- 1. 号贩子事件 → 两阶段 → 刷出 scammer 与家属 → 真实按键击杀 --- */
+    const trig = await page.evaluate(() => window.__bddTest.triggerSandboxEvent('touting'));
+    st = await snap(page);
+    ok('触发号贩子事件', trig === true && st.activeEvents.some(e => e.defId === 'touting' && e.stage === 0));
+    await page.evaluate(() => window.__bddTest.advanceEvents(20.4));
+    st = await snap(page);
+    const evStage1 = st.activeEvents.find(e => e.defId === 'touting');
+    ok('号贩子事件进入第二阶段', !!evStage1 && evStage1.stage === 1, evStage1 ? 'stage=' + evStage1.stage : 'no active event');
+    const beforeEvent = st.enemies.length;
+    await page.evaluate(() => window.__bddTest.advanceEvents(12.6));
+    st = await snap(page);
+    const spawnedScammers = st.enemies.filter(e => e.type === 'scammer').length;
+    const spawnedFamily = st.enemies.filter(e => e.type === 'family').length;
+    ok('升级结局刷出号贩子与家属', st.eventLog.some(l => l.defId === 'touting' && l.result === 'violent') && spawnedScammers >= 2 && spawnedFamily >= 1 && st.enemies.length === beforeEvent + 3, `scammer=${spawnedScammers} family=${spawnedFamily} enemies=${st.enemies.length}`);
+    const scammer = st.enemies.find(e => e.type === 'scammer' && !e.dead);
+    ok('场上存在可攻击的号贩子', !!scammer, scammer ? scammer.id + ' hp=' + scammer.hp : '');
+    let stNow = await snap(page);
+    const scoreBeforeKill = stNow.score;
+    let scammerDead = false;
+    let killDetail = '';
+    for (let attempt = 0; attempt < 3 && !scammerDead; attempt++) {
+      const targetNow = stNow.enemies.find(e => e.type === 'scammer' && !e.dead);
+      if (!targetNow) { scammerDead = true; break; }
+      await killEnemyByKeys(page, targetNow.id, 8);
+      stNow = await snap(page);
+      scammerDead = stNow.enemies.some(e => e.type === 'scammer' && e.dead);
+      killDetail = stNow.enemies.map(e => `${e.id}:${e.type}:${e.dead ? 'dead' : 'hp' + e.hp}`).join(',');
+    }
+    ok('真实 J 键攻击击杀号贩子', scammerDead && stNow.score > scoreBeforeKill, `score ${scoreBeforeKill}->${stNow.score} enemies=${killDetail}`);
+
+    /* --- 2. 值班咖啡：场景刷出 → G 拾取 → Q 使用 → 体力恢复 + 提神 --- */
+    const coffee = stNow.items.find(it => it.id === 'tool_coffee' && !it.taken);
+    ok('场景中刷出值班咖啡', !!coffee, coffee ? `x=${coffee.x.toFixed(2)} z=${coffee.z.toFixed(2)}` : 'missing');
+    await page.evaluate(({ x, z }) => { window.__bddTest.setPlayer(x - 0.7, z, 0); window.__bddTest.setPlayerStats({ stamina: 30 }); }, coffee);
+    await page.waitForTimeout(300);
+    const beforePick = await snap(page);
+    await page.keyboard.press('KeyG');
+    st = await waitSnap(page, s => s.player.equipped === 'tool_coffee', 4000);
+    ok('按 G 拾取值班咖啡', st.player.equipped === 'tool_coffee' && beforePick.player.equipped !== 'tool_coffee');
+    const staPre = st.player.stamina;
+    let used = false;
     for (let i = 0; i < 40; i++) {
-      await page.waitForTimeout(250);
-      title = await page.textContent('#taskTitle') || '';
-      if (/限时清场|硬茬集中/.test(title)) break;
+      st = await snap(page);
+      if (st.player.equipped === null && st.player.energyT > 0) { used = true; break; }
+      if (st.player.state === 'normal') {
+        await page.evaluate(() => window.__bddTest.setPlayerStats({ stunT: 0, hp: 100 }));
+        await page.keyboard.press('KeyQ');
+        await page.waitForTimeout(200);
+        st = await snap(page);
+        if (st.player.equipped === null && st.player.energyT > 0) { used = true; break; }
+      }
+      await page.waitForTimeout(200);
     }
-    ok('按 C 触发限时清场并显示 HUD', /限时清场|硬茬集中/.test(title), title);
-    const sub1 = await page.textContent('#taskSub') || '';
+    const coffeeUsed = st.items.find(it => it.id === 'tool_coffee');
+    ok('按 Q 使用咖啡恢复体力', used && st.player.stamina >= Math.min(100, staPre + 45), `stamina ${staPre.toFixed(0)} -> ${st.player.stamina.toFixed(0)}`);
+    ok('使用咖啡获得提神状态', used && st.player.energyT > 0 && !!coffeeUsed && coffeeUsed.taken === true, `energyT=${st.player.energyT.toFixed(1)}`);
 
-    let labels = 0;
+    /* --- 3. 限时清场挑战：按 C → 刷满 → 真实按键清场 → 胜利加分加怒并写档 --- */
+    await page.evaluate(() => window.__bddTest.setPlayerStats({ hp: 100, stamina: 100 }));
+    const beforeCh = await snap(page);
+    await page.keyboard.press('KeyC');
+    st = await waitSnap(page, s => s.challenge.active === true, 3000);
+    ok('按 C 触发限时清场', st.challenge.active === true && st.challenge.defId === 'swiftClear');
+    let titleOn = '';
     for (let i = 0; i < 30; i++) {
+      titleOn = await page.textContent('#taskTitle') || '';
+      if (/限时清场/.test(titleOn)) break;
+      await page.waitForTimeout(150);
+    }
+    ok('挑战 HUD 显示目标', /限时清场/.test(titleOn), String(titleOn));
+    const enemyCountBeforeSpawn = st.enemies.length;
+    await page.evaluate(() => window.__bddTest.advanceChallenge(5.2));
+    st = await snap(page);
+    ok('挑战刷出全部 6 名敌人', st.challenge.spawned === 6 && st.enemies.length === enemyCountBeforeSpawn + 6, `spawned=${st.challenge.spawned} enemies=${st.enemies.length}`);
+    // 为让端到端清场在软件渲染下稳定快速，把场上敌人血量压到一击可倒（仍走真实 J 键命中与击杀逻辑）
+    await page.evaluate(() => window.__bddTest.setEnemyHp(12));
+    let cleared = false;
+    for (let i = 0; i < 18; i++) {
+      st = await snap(page);
+      if (st.challenge.result === 'win') { cleared = true; break; }
+      const living = st.enemies.filter(e => !e.dead);
+      if (!living.length) break;
+      await killEnemyByKeys(page, living[0].id, 4);
       await page.waitForTimeout(250);
-      labels = await page.evaluate(() => document.querySelectorAll('.elabel').length);
-      if (labels > 0) break;
     }
-    ok('挑战刷出敌人', labels > 0, 'labels=' + labels);
+    st = await waitSnap(page, s => s.challenge.result === 'win', 6000);
+    ok('真实按键完成清场胜利', cleared || st.challenge.result === 'win', `result=${st.challenge.result} killed=${st.challenge.killed}`);
+    const afterWin = await snap(page);
+    ok('胜利后分数与怒气增加', afterWin.score > beforeCh.score && afterWin.player.rage > beforeCh.player.rage, `score ${beforeCh.score}->${afterWin.score} rage ${beforeCh.player.rage}->${afterWin.player.rage}`);
+    const stored = await page.evaluate(k => { try { return window.localStorage.getItem(k); } catch (e) { return null; } }, SAVE_KEY);
+    let rec = null;
+    try { rec = JSON.parse(stored); } catch (e) {}
+    const reward = CHALLENGE_DEFS[0].reward;
+    ok('胜利后写入 localStorage 最佳记录', !!rec && rec.challenges >= 1 && rec.bestScore >= beforeCh.score + reward && rec.bestScore <= afterWin.score, stored || 'null');
+    const titleAfter = await page.textContent('#taskTitle');
+    ok('胜利后 HUD 退出挑战显示', !/限时清场/.test(titleAfter || ''), String(titleAfter));
 
-    // 软件渲染下帧率很低，轮询等待倒计时文本变化（最多 20 秒）
-    let sub3 = sub1;
-    for (let i = 0; i < 50; i++) {
-      await page.waitForTimeout(400);
-      sub3 = await page.textContent('#taskSub') || '';
-      if (sub1.length > 0 && sub3 !== sub1) break;
-    }
-    ok('倒计时在走', sub1.length > 0 && sub1 !== sub3, sub1 + ' -> ' + sub3);
-
-    // 既有核心流程在新玩法开启时仍可用：移动 / 攻击 / 闪避
-    const before = await page.evaluate(() => location.href);
+    /* --- 4. 收尾：现有核心输入仍无报错 --- */
     await page.keyboard.down('KeyW');
-    await page.waitForTimeout(500);
+    await page.waitForTimeout(400);
     await page.keyboard.up('KeyW');
     await page.keyboard.press('KeyJ');
-    await page.waitForTimeout(300);
+    await page.waitForTimeout(250);
     await page.keyboard.press('Space');
     await page.waitForTimeout(400);
-    ok('挑战中移动攻击闪避无报错', errors.length === 0 && consoleErrors.length === 0, [...errors, ...consoleErrors].join(' | ').slice(0, 240));
-    ok('页面未跳转', (await page.evaluate(() => location.href)) === before);
+    ok('全程无页面错误 / 控制台错误 / 坏响应', errors.length === 0 && consoleErrors.length === 0 && badResponses.length === 0, [...errors, ...consoleErrors, ...badResponses].join(' | ').slice(0, 240));
     await browser.close();
   }
 } catch (e) {

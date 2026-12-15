@@ -50,10 +50,12 @@ export function recordRun(record, run = {}) {
   return next;
 }
 
-// 限时清场成功时累加次数
-export function recordChallenge(record) {
+// 限时清场成功时累加次数，并顺带刷新最佳得分（清场奖励也计入）
+export function recordChallenge(record, score) {
   const next = sanitize(record);
   next.challenges += 1;
+  const s = Number(score);
+  if (Number.isFinite(s)) next.bestScore = Math.max(next.bestScore, Math.floor(s));
   return next;
 }
 
