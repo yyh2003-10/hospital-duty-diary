@@ -240,6 +240,8 @@ const ITEM_DEFS = [
     size: [0.12, 0.18, 0.1],
     color: 0x7fb8e8,
     pickupable: true,
+    carryable: true,
+    carryUses: 2,
     effect: { kind: 'heal', amount: 20 },
   },
   {
@@ -250,6 +252,8 @@ const ITEM_DEFS = [
     size: [0.1, 0.14, 0.1],
     color: 0xf0f0ea,
     pickupable: true,
+    carryable: true,
+    carryUses: 2,
     effect: { kind: 'heal', amount: 35 },
   },
   {
@@ -260,6 +264,7 @@ const ITEM_DEFS = [
     size: [0.16, 0.7, 0.5],
     color: 0xc23b2e,
     pickupable: true,
+    carryable: false,
     effect: { kind: 'stun', duration: 2.5, charges: 3, damage: 12, range: 4.6, angle: 1.05 },
     // 手持时的近战参数：普通挥击用它，第三下重击再额外加成
     swing: { damage: 34, knockback: 5.2, range: 2.8, arc: 1.35 },
@@ -272,6 +277,7 @@ const ITEM_DEFS = [
     size: [0.16, 0.4, 0.16],
     color: 0x7fb8e8,
     pickupable: true,
+    carryable: false,
     effect: { kind: 'throw', damage: 34, knockback: 5.5, speed: 9, lift: 5.2, radius: 0.72 },
   },
   // ---- 医疗用品武器库（针管/手术刀/镊子/艾棒/药丸/除颤电极板）----
@@ -283,10 +289,27 @@ const ITEM_DEFS = [
     size: [0.05, 0.24, 0.05],
     color: 0xdcecf5,
     pickupable: true,
+    carryable: true,
     // 快而轻的连刺，命中使敌人减速（镇静）
     swing: { damage: 16, knockback: 1.4, range: 2.0, arc: 0.85, slow: 1.6 },
     // Q：向前扎一针（单体），高额减速 + 短眩晕，可用 4 次后掉落充装
     effect: { kind: 'special', mode: 'single', name: '扎针镇静', damage: 14, knockback: 1.2, range: 2.2, angle: 0.7, charges: 4, slow: 3, stun: 0.7 },
+  },
+  // ---- C2：夸张武器——超大针筒（随身携带，挥/扎都狠）----
+  {
+    id: 'med_syringe_giant',
+    name: '超大针筒',
+    category: 'medical',
+    shape: 'giant_syringe',
+    size: [0.2, 0.9, 0.2],
+    color: 0xe8f5fb,
+    pickupable: true,
+    carryable: true,
+    holdScale: 1.15,
+    // 夸张的大针筒：挥动慢但范围大、伤害高，命中减速
+    swing: { damage: 36, knockback: 4.0, range: 2.9, arc: 1.25, slow: 2.2 },
+    // Q：巨型针筒猛扎（单体），高伤 + 长减速 + 眩晕，可用 3 次后充装
+    effect: { kind: 'special', mode: 'single', name: '超大针筒猛扎', damage: 42, knockback: 4.2, range: 3.0, angle: 0.8, charges: 3, slow: 4, stun: 1.4 },
   },
   {
     id: 'med_scalpel',
@@ -296,6 +319,7 @@ const ITEM_DEFS = [
     size: [0.04, 0.2, 0.03],
     color: 0xc8d2d8,
     pickupable: true,
+    carryable: true,
     // 极快的小刀，伤害不高但连击不断手
     swing: { damage: 18, knockback: 1.6, range: 2.05, arc: 0.9 },
     // Q：手术刀突刺（单体），破格挡直取要害
@@ -309,6 +333,7 @@ const ITEM_DEFS = [
     size: [0.05, 0.2, 0.03],
     color: 0xb9c4cc,
     pickupable: true,
+    carryable: true,
     swing: { damage: 15, knockback: 3.4, range: 2.1, arc: 1.0 },
     // Q：夹住要害（单体），中伤 + 眩晕
     effect: { kind: 'special', mode: 'single', name: '夹制要害', damage: 20, knockback: 3.0, range: 2.2, angle: 0.7, charges: 3, stun: 1.0 },
@@ -321,6 +346,7 @@ const ITEM_DEFS = [
     size: [0.06, 0.26, 0.06],
     color: 0x8a6a42,
     pickupable: true,
+    carryable: true,
     // 挥击带火星，命中点燃敌人（持续灼烧）
     swing: { damage: 24, knockback: 2.6, range: 2.3, arc: 1.1, burn: 2.5 },
     // Q：扇出火星锥，范围灼烧 + 减速
@@ -334,6 +360,8 @@ const ITEM_DEFS = [
     size: [0.09, 0.09, 0.16],
     color: 0xe85a7a,
     pickupable: true,
+    carryable: true,
+    carryUses: 2,
     // 含在手里当硬物敲击；主要用途是 Q 立即回血
     swing: { damage: 10, knockback: 1.6, range: 1.9, arc: 0.9 },
     effect: { kind: 'heal', amount: 32 },
@@ -347,6 +375,8 @@ const ITEM_DEFS = [
     size: [0.08, 0.16, 0.08],
     color: 0x6b4a32,
     pickupable: true,
+    carryable: true,
+    carryUses: 1,
     // Q：喝掉后恢复 60 体力，8 秒内移动加速、体力消耗降低
     effect: { kind: 'energy', stamina: 60, buff: 8 },
   },
@@ -358,6 +388,7 @@ const ITEM_DEFS = [
     size: [0.22, 0.24, 0.13],
     color: 0xf2c230,
     pickupable: true,
+    carryable: false,
     // 电极板本身沉重，挥击带电弧麻痹感
     swing: { damage: 28, knockback: 4.2, range: 2.5, arc: 1.2 },
     // Q：放电（锥形），范围麻痹眩晕 + 伤害，仅 2 次后充装

@@ -275,7 +275,8 @@ try {
     st = await snap(page);
     ok('挑战刷出全部 6 名敌人', st.challenge.spawned === 6 && st.enemies.length === enemyCountBeforeSpawn + 6, `spawned=${st.challenge.spawned} enemies=${st.enemies.length}`);
     // 为让端到端清场在软件渲染下稳定快速，把场上敌人血量压到一击可倒（仍走真实 J 键命中与击杀逻辑）
-    await page.evaluate(() => window.__bddTest.setEnemyHp(12));
+    // 同时给限时挑战留足计时余量，避免软件渲染低帧率下测试被超时打断
+    await page.evaluate(() => { window.__bddTest.setEnemyHp(12); window.__bddTest.setChallengeTime(120); });
     let cleared = false;
     for (let i = 0; i < 18; i++) {
       st = await snap(page);

@@ -455,3 +455,23 @@
 **验证**：`node tools/check-all.mjs` 14 套全部通过（含 Chrome 冒烟、check-b1、check-vehicle-props；原始逻辑保留率 98.4%，2468/2509）；`npm run build` 成功（`dist/index.html` 879.67 kB，gzip 253.46 kB）；`git diff --check` 通过。无头截图（`?low&test=1`）：靠近小推车显示「抓住 护理小推车（移速提升 · 撞击更强）」、触屏情境键变为「抓住」；按 `F` 后弹出「推车已绑定 · 移速 +32% · 撞击更狠 · 再按 F 松开」、情境键变为「松开」，无页面报错。
 
 **未做/未验证**：真实 GPU/手机帧率与手感；触屏端抓住/松开的真机触控验证（仅静态接线检查）；被抓住设备在狭窄房间卡墙时只做分轴滑动，极端角度可能短暂滞后；玩家自身碰撞不因推车减速（推车顶墙时玩家会被挡住但仍可能贴墙滑动）。
+
+### 阶段 C2 改动清单（随身武器快捷栏与超大针筒，2026-12-15）
+
+**需求**：人物大部分小件随身自带、随时手动切换，所选武器出现在手里；大件不能随身携带，必须去场景拾取；武器可以夸张些（大针筒等）。
+
+| 文件 | 变更 |
+|---|---|
+| `src/data.js` | 全部物品增加 `carryable` 标记：可随身携带的自带 9 件（蓝药瓶、白药盒、针管、超大针筒、手术刀、镊子、艾棒、药丸、值班咖啡），不可随身携带需拾取的 3 件（灭火器、水桶、除颤电极板）；回复类增加 `carryUses`（药瓶/药盒/药丸 2 次、咖啡 1 次）；新增夸张武器「超大针筒」`med_syringe_giant`（shape `giant_syringe`，挥击伤害 36、举起 1.15 倍手持缩放，特技 42 伤害重扎带眩晕） |
+| `src/loadout.js`（新增） | 纯逻辑模块：`LOADOUT_IDS` 随身栏顺序、`isCarryable`、`maxChargesFor` 最大次数（武器看 `effect.charges`、回复物看 `carryUses`）、`refillTimeFor` 充装时间、`pickSlot` 数字键选槽（同槽再按收起）、`cycleSlot` 循环切换并跳过充装中的槽 |
+| `src/main.js` | 新增随身栏系统：`carriedItems` 每件小件用次数和充装计时；`initLoadout`/`resetLoadout` 初始化与重开重置；选中的随身武器网格挂到右手 `itemHandR`，拿在手里随人物移动/攻击动画，切换时旧武器收起；`spawnItem` 的造型 switch 抽为 `buildItemMesh` 并新增 `giant_syringe` 大针筒造型（大玻璃管+刻度+针头）；新增 `equipCarriedSlot`/`selectCarrySlot`/`cycleCarriedWeapon`/`updateLoadout`（充装计时进主循环）/`holsterCarriedItem`；`dropEquippedItem`/`consumeEquippedItem`/`recycleEquippedItem` 增加随身分支：用完留在快捷栏、10 秒自动补满不掉地，`X` 收回快捷栏而非丢地；`pickupNearbyItem` 拾大件前先收起随身武器；按键 `1-9` 直选、`0` 空手、`Tab`/`R`/滚轮循环；装备栏 HUD 显示槽位/名称/剩余次数点/近战伤害，点击装备栏也可循环切换；`WEAPON_FX` 新增 `giant_syringe` 特效（大星+绿色闪光+扎入音效）；测试快照新增 `loadout`/`selectedSlot`/`handMesh` |
+| `index.html` | 桌面新增「1-9 / Tab 切换随身武器（0 空手 · 滚轮也可切）」，触屏新增「底部装备栏 点按切换随身武器（超大针筒等）」；开始界面提示文案同步 |
+| `src/style.css` | `#gearHud` 可点/可触摸切换；触屏端装备栏常显（旧「无装备时隐藏」会挡触屏切换） |
+| `tools/check-items.mjs` | 增加 `giant_syringe` 合法 shape、`med_syringe_giant` 必选物品、`carryable` 布尔字段校验 |
+| `tools/check-loadout.mjs`（新增） | 纯逻辑 11 项、静态接线 13 项、无头浏览器实测（`?low&test=1`，真实键盘）：按 `4` 选中超大针筒且网格挂右手 `inHand=true` → 装备栏显示「[4] 超大针筒 ●●● · 近战 36」→ 按 `3` 切针管 → `Tab` 循环切超大针筒再切手术刀 → `0` 空手 → 选药丸按 `Q` 回血且次数 2→1 → 传送到大件灭火器旁按 `G` 拾取（随身栏无灭火器）→ `X` 丢回场景 → 再按 `4` 拿回超大针筒 → 全程无页面错误 |
+| `tools/check-all.mjs` | 纳入 `check-loadout.mjs`（共 15 套） |
+| `src/main.js` / `tools/check-b1.mjs` | 测试辅助新增 `setChallengeTime`，挑战端到端测试给限时挑战留足计时余量，避免软件渲染低帧率下测试被误判超时（只改测试布置，不改正常游玩挑战时长 50 秒） |
+
+**验证**：`node tools/check-all.mjs` 15 套全部通过（含 Chrome 冒烟、check-b1、check-vehicle-props、check-loadout；原始逻辑保留率 98.4%，2468/2509）；`npm run build` 成功（`dist/index.html` 886.05 kB，gzip 255.43 kB）；`git diff --check` 通过。无头截图（`?low&test=1`）：按 `4` 后装备栏显示「[4] 超大针筒 ●●● · 近战 36 · 点这里切换 / 情境键使用」，人物站在治疗车后（针筒挂右手被治疗车部分遮挡，仅装备栏文字可见）。
+
+**未验证**：真实 GPU 帧率与手感；触屏真机点击装备栏切换；滚轮切换手感（桌面已接静态与键盘路径检查，未在真实鼠标滚轮下逐项试）；已选大针筒时键盘 `J` 正常挥击伤害（`check-loadout` 末段只做输入无报错，敌人命中仍由 check-b1/check-items 覆盖近战路径）；模型异步加载完成后手持缩放固定 1.7，未乘 `holdScale`（小瑕疵，靠 `size` 本身放大补偿）；玩家自带 9 件小件同时出现在场景原生成点，拾取场景小件时旧世界物品流程不变。

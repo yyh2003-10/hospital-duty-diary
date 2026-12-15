@@ -21,7 +21,7 @@ ok('ITEM_DEFS 存在且非空', Array.isArray(ITEM_DEFS) && ITEM_DEFS.length > 0
 const ids = ITEM_DEFS.map(d => d.id);
 ok('物品 id 唯一', new Set(ids).size === ids.length, ids.join(','));
 
-const legalShapes = new Set(['bottle', 'box', 'extinguisher', 'bucket', 'syringe', 'scalpel', 'forceps', 'moxa', 'pill', 'defib', 'coffee']);
+const legalShapes = new Set(['bottle', 'box', 'extinguisher', 'bucket', 'syringe', 'giant_syringe', 'scalpel', 'forceps', 'moxa', 'pill', 'defib', 'coffee']);
 const legalCategories = new Set(['medical', 'tool', 'container']);
 let badShape = [], badCat = [], badSize = [], badField = [], badEffect = [];
 for (const d of ITEM_DEFS) {
@@ -30,6 +30,7 @@ for (const d of ITEM_DEFS) {
   if (!legalCategories.has(d.category)) badCat.push(d.id);
   if (!Array.isArray(d.size) || d.size.length !== 3 || d.size.some(v => !(v > 0))) badSize.push(d.id);
   if (typeof d.pickupable !== 'boolean') badField.push(d.id + ':pickupable');
+  if (typeof d.carryable !== 'boolean') badField.push(d.id + ':carryable');
   const e = d.effect || {};
   const positive = values => values.every(v => Number.isFinite(v) && v > 0);
   const optPositive = v => v === undefined || (Number.isFinite(v) && v > 0);
@@ -48,7 +49,7 @@ ok('size 均为三元正数', badSize.length === 0, badSize.join(','));
 ok('每种物品都有可执行效果参数', badEffect.length === 0, badEffect.join(','));
 
 // 关键物品必须存在
-for (const mustId of ['med_bottle_blue', 'med_box_white', 'tool_extinguisher', 'container_bucket', 'med_syringe', 'med_scalpel', 'med_forceps', 'med_moxa', 'med_pill', 'med_defib', 'tool_coffee']) {
+for (const mustId of ['med_bottle_blue', 'med_box_white', 'tool_extinguisher', 'container_bucket', 'med_syringe', 'med_syringe_giant', 'med_scalpel', 'med_forceps', 'med_moxa', 'med_pill', 'med_defib', 'tool_coffee']) {
   ok('存在物品 ' + mustId, ids.includes(mustId));
 }
 

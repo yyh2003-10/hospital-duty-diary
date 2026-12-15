@@ -16,6 +16,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { createPostFX, detectQualityTier } from './postfx.js';
 import { createAtmosphere, zoneTintColor } from './atmosphere.js';
 import { installTestHooks } from './testhooks.js';
+import { LOADOUT_IDS, isCarryable, maxChargesFor, refillTimeFor, pickSlot, cycleSlot } from './loadout.js';
 import { CHALLENGE_DEFS, createChallenge, nextChallengeDef, startChallenge, registerKill, updateChallenge } from './challenge.js';
 import { loadRecord, saveRecord, recordRun, recordChallenge, clearRecord, formatRecord, createEmptyRecord } from './save.js';
 
@@ -672,10 +673,8 @@ const thrownItems = [];
 // 按 id 取物品定义
 function itemDef(id) { return ITEM_DEFS.find(d => d.id === id); }
 
-// 在指定位置生成一件可拾取物品；返回实例
-function spawnItem(defId, x, y, z, parent = world) {
-  const def = itemDef(defId);
-  if (!def) { console.warn('[spawnItem] 未知物品 id:', defId); return null; }
+// 物品网格构造（场景生成与随身武器手持共用同一套夸大造型）
+function buildItemMesh(def) {
   const [w, h, d] = def.size;
   let mesh;
   switch (def.shape) {
@@ -761,15 +760,177 @@ function spawnItem(defId, x, y, z, parent = world) {
       lamp.position.set(0.07, 0.08, 0.06); mesh.add(lamp);
       break;
     }
+    case 'giant_syringe': {
+      // C2：夸张的“超大针筒”——粗针筒 + 大推杆 + 长针头，手里一眼就能认出来
+      mesh = new THREE.Group();
+      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 0.46, 14), M(def.color, { transparent: true, opacity: 0.82, roughness: 0.18, metalness: 0.1 }));
+      barrel.position.y = 0.02; mesh.add(barrel);
+      const liquid = new THREE.Mesh(new THREE.CylinderGeometry(0.078, 0.078, 0.28, 12), M(0x58d68d, { roughness: 0.25, emissive: 0x1e8f52, emissiveIntensity: 0.35 }));
+      liquid.position.y = -0.02; mesh.add(liquid);
+      for (const yy of [-0.2, 0.25]) {
+        const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.035, 14), M(0xdfeaf0, { roughness: 0.35, metalness: 0.2 }));
+        ring.position.y = yy; mesh.add(ring);
+      }
+      const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.36, 10), M(0xcdd8df, { roughness: 0.35 }));
+      rod.position.y = 0.42; mesh.add(rod);
+      const thumb = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.04, 14), M(0xff8a5a, { roughness: 0.4 }));
+      thumb.position.y = 0.62; mesh.add(thumb);
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.03, 0.09, 10), M(0xc6d2da, { metalness: 0.5, roughness: 0.3 }));
+      hub.position.y = -0.27; mesh.add(hub);
+      const needle = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.003, 0.42, 8), M(0xdbe4ea, { metalness: 0.95, roughness: 0.12 }));
+      needle.position.y = -0.5; mesh.add(needle);
+      break;
+    }
     default:
       mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), M(def.color));
   }
-  mesh.position.set(x, y, z);
   mesh.castShadow = false;
+  return mesh;
+}
+
+// 在指定位置生成一件可拾取物品；返回实例
+function spawnItem(defId, x, y, z, parent = world) {
+  const def = itemDef(defId);
+  if (!def) { console.warn('[spawnItem] 未知物品 id:', defId); return null; }
+  const mesh = buildItemMesh(def);
+  mesh.position.set(x, y, z);
   parent.add(mesh);
   const inst = { def, mesh, x, y, z, home: new THREE.Vector3(x, y, z), taken: false, inFlight: false, charges: null };
   worldItems.push(inst);
   return inst;
+}
+
+/* ---------------- C2：随身武器快捷栏（自带小件，大件仍需拾取） ---------------- */
+const carriedItems = [];
+let selectedCarrySlot = -1;
+
+function initLoadout() {
+  for (const id of LOADOUT_IDS) {
+    const def = itemDef(id);
+    if (!def || !isCarryable(def)) continue;
+    const mesh = buildItemMesh(def);
+    mesh.visible = false;
+    world.add(mesh);
+    const max = maxChargesFor(def);
+    carriedItems.push({
+      def, mesh, x: 0, y: 0, z: 0, home: new THREE.Vector3(0, 0, 0),
+      taken: false, inFlight: false, carried: true,
+      charges: max, maxCharges: max, refillT: 0,
+    });
+  }
+  selectedCarrySlot = -1;
+}
+
+function stashCarriedMesh(item) {
+  item.mesh.visible = false;
+  if (item.mesh.parent) item.mesh.parent.remove(item.mesh);
+  world.add(item.mesh);
+  item.mesh.position.set(0, 0, 0);
+  item.mesh.rotation.set(0, 0, 0);
+  item.mesh.scale.setScalar(1);
+}
+
+function holsterCarriedItem(quiet = false) {
+  const item = player.equippedItem;
+  if (!item || !item.carried) return false;
+  stashCarriedMesh(item);
+  player.equippedItem = null;
+  if (selectedCarrySlot >= 0 && carriedItems[selectedCarrySlot] === item) selectedCarrySlot = -1;
+  updateItemControls(); updateGearHUD(); updateTouchButtons();
+  if (!quiet) showBark({ name: item.def.name }, '已收回随身位');
+  return true;
+}
+
+// 把随身物品放到角色手里（所选武器就出现在人物手中）
+function attachCarriedToHand(item) {
+  const itemHand = player.rig.itemHandR || player.rig.elbowR;
+  itemHand.add(item.mesh);
+  item.mesh.visible = true;
+  item.mesh.position.set(0, player.rig.modelReady ? -0.04 : -0.27, player.rig.modelReady ? 0.075 : 0.16);
+  item.mesh.rotation.set(Math.PI / 2, 0, 0);
+  const base = player.rig.modelReady ? 1.7 : item.def.effect.kind === 'stun' || item.def.effect.kind === 'special' ? 1 : item.def.effect.kind === 'throw' ? 1.5 : 2.2;
+  item.mesh.scale.setScalar(base * (item.def.holdScale || 1));
+}
+
+function equipCarriedSlot(slot, toggle = true) {
+  if (game.state !== 'playing') return false;
+  if (player.state !== 'normal' || player.stunT > 0) return false;
+  if (pushables.grabbed) {
+    showBark({ name: '提示' }, `先按 ${isTouch ? '情境键' : 'F'} 松开${pushables.grabbed.label}再拿武器。`);
+    return false;
+  }
+  if (toggle && slot === selectedCarrySlot && player.equippedItem && player.equippedItem.carried) {
+    holsterCarriedItem();
+    return true;
+  }
+  if (slot < 0 || slot >= carriedItems.length) return false;
+  const it = carriedItems[slot];
+  if (!it) return false;
+  if (it.refillT > 0) {
+    showBark({ name: it.def.name }, `还在充装，${Math.ceil(it.refillT)} 秒后再用。`);
+    return false;
+  }
+  if (player.equippedItem && player.equippedItem.carried) holsterCarriedItem(true);
+  else if (player.equippedItem) dropEquippedItem();
+  if (!(it.charges > 0)) it.charges = it.maxCharges;
+  attachCarriedToHand(it);
+  player.equippedItem = it;
+  selectedCarrySlot = slot;
+  AudioSys.pickup();
+  showBark({ name: it.def.name }, `${itemControlLabel(it.def)} · ${slot + 1} 号随身位`);
+  updateItemControls(); updateGearHUD(); updateTouchButtons();
+  return true;
+}
+
+function selectCarrySlot(slot) {
+  if (slot < 0) {
+    if (player.equippedItem && player.equippedItem.carried) holsterCarriedItem(true);
+    return true;
+  }
+  const next = pickSlot(selectedCarrySlot, slot, carriedItems.length);
+  if (next < 0) {
+    if (player.equippedItem && player.equippedItem.carried) holsterCarriedItem();
+    return true;
+  }
+  return equipCarriedSlot(next);
+}
+
+function cycleCarriedWeapon(dir) {
+  if (game.state !== 'playing' || player.state !== 'normal' || player.stunT > 0) return false;
+  if (pushables.grabbed) {
+    showBark({ name: '提示' }, `先按 ${isTouch ? '情境键' : 'F'} 松开${pushables.grabbed.label}再拿武器。`);
+    return false;
+  }
+  if (!carriedItems.length) return false;
+  const idx = cycleSlot(selectedCarrySlot, dir, carriedItems.length, i => carriedItems[i].refillT <= 0);
+  if (idx < 0) {
+    showBark({ name: '提示' }, '随身武器都在充装中，稍等一下。');
+    return false;
+  }
+  return equipCarriedSlot(idx, false);
+}
+
+function updateLoadout(dt) {
+  for (const it of carriedItems) {
+    if (!(it.refillT > 0)) continue;
+    it.refillT = Math.max(0, it.refillT - dt);
+    if (it.refillT === 0) {
+      it.charges = it.maxCharges;
+      if (game.state === 'playing') AudioSys.refill();
+    }
+  }
+}
+
+function resetLoadout() {
+  for (const it of carriedItems) {
+    if (player.equippedItem === it) stashCarriedMesh(it);
+    else stashCarriedMesh(it);
+    it.charges = it.maxCharges;
+    it.refillT = 0;
+    it.taken = false;
+    it.inFlight = false;
+  }
+  selectedCarrySlot = -1;
 }
 
 // 找到距离内最近的、当前不在手上或飞行中的可拾取物品。
@@ -796,6 +957,11 @@ function tryPickupItem(px, pz, maxDist = 1.4) {
 function dropEquippedItem() {
   const item = player.equippedItem;
   if (!item) return false;
+  if (item.carried) {
+    // 随身物品按 X 是收回快捷栏，不是丢到地上
+    holsterCarriedItem();
+    return true;
+  }
   world.attach(item.mesh);
   const f = playerForward();
   item.mesh.position.set(player.pos.x + f.x * 0.9, item.def.size[1] / 2 + 0.04, player.pos.z + f.z * 0.9);
@@ -820,7 +986,10 @@ function pickupNearbyItem() {
     showBark({ name: '提示' }, player.equippedItem ? '附近没有可替换的物品。' : '靠近场景物品后再拾取。');
     return false;
   }
-  if (player.equippedItem) dropEquippedItem();
+  if (player.equippedItem) {
+    if (player.equippedItem.carried) holsterCarriedItem(true);
+    else dropEquippedItem();
+  }
   item.charges = item.charges ?? item.def.effect.charges ?? null;
   item.refillT = 0;
   item.inFlight = false;
@@ -840,6 +1009,18 @@ function pickupNearbyItem() {
 function consumeEquippedItem() {
   const item = player.equippedItem;
   if (!item) return;
+  if (item.carried) {
+    item.charges = Math.max(0, (item.charges ?? 1) - 1);
+    stashCarriedMesh(item);
+    player.equippedItem = null;
+    if (selectedCarrySlot >= 0 && carriedItems[selectedCarrySlot] === item) selectedCarrySlot = -1;
+    if (item.charges <= 0) {
+      item.refillT = refillTimeFor(item.def);
+      showBark({ name: item.def.name }, `已用完，${item.refillT} 秒后自动补充`);
+    }
+    updateItemControls(); updateGearHUD(); updateTouchButtons();
+    return;
+  }
   item.mesh.visible = false;
   item.mesh.scale.setScalar(1);
   item.taken = true; item.inFlight = false;
@@ -849,6 +1030,18 @@ function consumeEquippedItem() {
 
 // 次数用完：灭火器掉在脚边，12 秒后自动充装，可以再次拾取
 function recycleEquippedItem(item) {
+  if (item.carried) {
+    // 随身武器用完：留在快捷栏里自动充装，不掉到地上
+    item.charges = 0;
+    item.refillT = refillTimeFor(item.def);
+    stashCarriedMesh(item);
+    player.equippedItem = null;
+    if (selectedCarrySlot >= 0 && carriedItems[selectedCarrySlot] === item) selectedCarrySlot = -1;
+    AudioSys.empty();
+    showBark({ name: item.def.name }, `次数用完，${item.refillT} 秒后自动补满`);
+    updateItemControls(); updateGearHUD(); updateTouchButtons();
+    return;
+  }
   const f = playerForward();
   world.attach(item.mesh);
   item.mesh.scale.setScalar(1);
@@ -1070,11 +1263,18 @@ function updateGearHUD() {
   if (!el) return;
   const item = player.equippedItem;
   const grabbed = pushables.grabbed;
-  if (!item && grabbed) {
+  if (item && item.carried) {
+    const max = item.maxCharges || 1;
+    const c = Math.max(0, Math.min(max, item.charges | 0));
+    const pips = max > 1 ? ' ' + '●'.repeat(c) + '○'.repeat(max - c) : '';
+    const swing = item.def.swing;
+    const hint = isTouch ? ' · 点这里切换 / 情境键使用' : ' · 1-9/Tab 切换 · Q 使用 · X 收起';
+    el.textContent = `🎒 [${selectedCarrySlot + 1}] ${item.def.name}${pips}${swing ? ` · 近战 ${swing.damage}` : ''}${hint}`;
+  } else if (!item && grabbed) {
     const pct = Math.round(((grabbed.def.rideSpeed || 1) - 1) * 100);
     el.textContent = `🛒 正在推 ${grabbed.label} · 移速 +${pct}% · ${isTouch ? '情境键' : 'F'} 松开 · 撞人更狠`;
   } else if (!item) {
-    el.textContent = isTouch ? '靠近物品后点 ✋ 拾取' : '靠近场景物品按 G 拾取';
+    el.textContent = (isTouch ? '靠近物品后点 ✋ 拾取' : '靠近场景物品按 G 拾取') + (isTouch ? ' · 点这里切换随身武器' : ' · 1-9/Tab 切换随身武器');
   } else {
     const swing = item.def.swing;
     const max = item.def.effect && item.def.effect.charges;
@@ -1747,6 +1947,7 @@ function updateStarFx(dt) {
 // 药丸是回血道具，挥击不走武器命中特效（shape=pill 不在表里，自然走通用星星）。
 const WEAPON_FX = {
   syringe:      { color: 0x6fd2ff, big: false, light: null,      sfx: 'stab' },
+  giant_syringe:{ color: 0x6dffb0, big: true,  light: 0x58ffb0, sfx: 'stab' },
   scalpel:      { color: 0xffffff, big: false, light: null,      sfx: 'slice' },
   forceps:      { color: 0xffe9a8, big: false, light: null,      sfx: 'block' },
   moxa:         { color: 0xff8a1e, big: true,  light: 0xff8a3a, sfx: 'crackle' },
@@ -3222,6 +3423,13 @@ window.addEventListener('keydown', e => {
   if (game.state === 'playing' && !e.repeat && e.code === 'KeyG') pickupNearbyItem();
   if (game.state === 'playing' && !e.repeat && e.code === 'KeyQ') useEquippedItem();
   if (game.state === 'playing' && !e.repeat && e.code === 'KeyX') dropEquippedItem();
+  // C2：数字键 1-9 直接选随身武器，0 空手，Tab/R 循环切换，滚轮也能切
+  if (game.state === 'playing' && !e.repeat && e.code === 'Tab') { e.preventDefault(); cycleCarriedWeapon(1); }
+  if (game.state === 'playing' && !e.repeat && e.code === 'KeyR') cycleCarriedWeapon(1);
+  if (game.state === 'playing' && !e.repeat && /^(Digit|Numpad)[0-9]$/.test(e.code)) {
+    const n = Number(e.code.slice(-1));
+    if (n === 0) selectCarrySlot(-1); else selectCarrySlot(n - 1);
+  }
   // 攻击/喷射/闪避在按下瞬间就响应，不等下一帧，也不受命中停顿影响
   if (game.state === 'playing' && !e.repeat && e.code === 'KeyJ') tryAttack();
   if (game.state === 'playing' && !e.repeat && e.code === 'KeyK') tryExtinguisher();
@@ -3236,6 +3444,10 @@ window.addEventListener('mousedown', e => {
   if (e.button === 2) tryExtinguisher();
 });
 window.addEventListener('contextmenu', e => e.preventDefault());
+window.addEventListener('wheel', e => {
+  if (game.state !== 'playing') return;
+  cycleCarriedWeapon(e.deltaY > 0 ? 1 : -1);
+}, { passive: true });
 window.addEventListener('mousemove', e => {
   if (document.pointerLockElement !== canvas || game.state !== 'playing') return;
   // 限制单次事件的位移，防止指针锁定瞬间的异常 movementX 造成视角瞬间反转
@@ -4529,6 +4741,7 @@ function handlePushableEvent(ev) {
 }
 
 initPushables();
+// C2：随身武器实例在 initPlayer 之后建立（见文件末尾初始化顺序）
 
 /* ---------------- 敌人 ---------------- */
 const enemies = [];
@@ -5503,6 +5716,7 @@ function resetGame() {
     item.taken = false; item.inFlight = false; item.charges = null;
     item.refillT = 0;
   }
+  resetLoadout();
   game.crosses = 0;
   Object.assign(player, {
     hp: 100, rage: 0, stamina: 100, state: 'normal', attackStep: 0, attackQueued: false,
@@ -5637,6 +5851,7 @@ function loop() {
       updateEnemies(dt);
       updateThrownItems(dt);
       updateWorldItems(dt);
+      updateLoadout(dt);
       updateAmbientNPCs(dt);
       updatePushables(dt);
       resolvePlayerAgainstProps();
@@ -5749,8 +5964,8 @@ function setupStartScreen() {
   }
   const tip = $('ctrlTip');
   if (tip) tip.innerHTML = isTouch
-    ? '横屏游玩 · 左侧摇杆移动，推至外圈奔跑 · 右侧滑动转视角 · 情境键点按互动、拾取/使用或抓住推车/理疗仪，护理时按住，持物长按丢下'
-    : '自由活动：WASD 移动 · F 交谈 / 抓住推车·理疗仪 · T 突发事件 · C 限时清场 · G 拾取 / Q 使用 / X 丢下';
+    ? '横屏游玩 · 左侧摇杆移动，推至外圈奔跑 · 右侧滑动转视角 · 点底部装备栏切换随身武器 · 情境键互动/拾取/使用/抓住设备'
+    : '自由活动：WASD 移动 · F 交谈 / 抓住推车·理疗仪 · 1-9 / Tab 切换随身武器 · T 突发事件 · C 限时清场 · G 拾取 / Q 使用';
   // B1：开始界面显示本地最佳记录，并可一键清除
   const clearBtn = $('btnClearSave');
   if (clearBtn) clearBtn.onclick = (e) => {
@@ -5782,6 +5997,13 @@ if (new URLSearchParams(window.location.search).get('test') === '1') {
         },
         items: worldItems.map(it => ({ id: it.def.id, x: it.x, z: it.z, taken: it.taken, refillT: it.refillT })),
         props: pushables.list().map(p => ({ id: p.id, kind: p.kind, x: p.x, z: p.z, grabbed: !!pushables.grabbed && pushables.grabbed.id === p.id, rideSpeed: (pushables.props.find(q => q.id === p.id) || { def: {} }).def.rideSpeed || 1 })),
+        loadout: carriedItems.map((it, i) => ({ slot: i + 1, id: it.def.id, name: it.def.name, carryable: isCarryable(it.def), charges: it.charges, maxCharges: it.maxCharges, refillT: it.refillT })),
+        selectedSlot: selectedCarrySlot,
+        handMesh: player.equippedItem ? {
+          id: player.equippedItem.def.id, carried: !!player.equippedItem.carried, shape: player.equippedItem.def.shape,
+          visible: !!player.equippedItem.mesh.visible,
+          inHand: player.equippedItem.mesh.parent === (player.rig.itemHandR || player.rig.elbowR),
+        } : null,
       };
     },
     spawnEnemyNear(type, dist = 2.4) {
@@ -5805,6 +6027,9 @@ if (new URLSearchParams(window.location.search).get('test') === '1') {
     advanceChallenge(seconds) {
       for (let s = 0; s < seconds; s += 0.2) updateChallengeTick(0.2);
     },
+    setChallengeTime(seconds) {
+      if (challenge.active && Number.isFinite(seconds)) challenge.timeLeft = Math.max(challenge.timeLeft, seconds);
+    },
     setPlayer(x, z, yaw) {
       player.pos.set(x, 0, z);
       if (Number.isFinite(yaw)) { player.yaw = yaw; camYaw = yaw; }
@@ -5827,9 +6052,22 @@ if (new URLSearchParams(window.location.search).get('test') === '1') {
 }
 
 initPlayer();
+initLoadout();
 setupStoryUI();
 setupTouchUI();
 setupStartScreen();
+// 点/摸底部装备栏也能切换随身武器（桌面与触屏都可用）
+{
+  const gearEl = $('gearHud');
+  if (gearEl) {
+    gearEl.addEventListener('click', () => { if (game.state === 'playing') cycleCarriedWeapon(1); });
+    gearEl.addEventListener('touchstart', e => {
+      if (game.state !== 'playing') return;
+      e.preventDefault();
+      cycleCarriedWeapon(1);
+    }, { passive: false });
+  }
+}
 ui.overlay.style.display = 'flex';
 $('btnStart').onclick = () => {
   AudioSys.init();

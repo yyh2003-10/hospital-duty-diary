@@ -27,7 +27,7 @@
   #contextHint { position:absolute; left:50%; bottom:18%; transform:translateX(-50%); display:none; color:#f4f7f2; background:rgba(8,12,10,.78); border:1px solid rgba(255,255,255,.22); border-radius:8px; padding:9px 14px; font-size:14px; text-shadow:0 1px 3px #000; white-space:nowrap; }
   #contextHint.show { display:block; }
   #contextHint b { color:#ffd75e; }
-  #gearHud { position:absolute; left:164px; bottom:104px; max-width:min(340px,60vw); padding:6px 11px; border:1px solid rgba(255,255,255,.16); border-radius:14px; color:#d8e5dc; background:rgba(8,12,10,.68); font-size:12px; text-shadow:0 1px 3px #000; }
+  #gearHud { position:absolute; left:164px; bottom:104px; max-width:min(380px,62vw); padding:6px 11px; border:1px solid rgba(255,255,255,.16); border-radius:14px; color:#d8e5dc; background:rgba(8,12,10,.68); font-size:12px; text-shadow:0 1px 3px #000; pointer-events:auto; cursor:pointer; touch-action:manipulation; }
   #gearHud.equipped { color:#ffe08a; border-color:rgba(255,215,94,.42); }
   #barkBox { position:absolute; left:50%; bottom:26%; transform:translate(-50%,8px); max-width:min(620px,90vw); display:none; padding:10px 16px; color:#fff; background:rgba(8,12,10,.82); border-left:3px solid #ffd75e; border-radius:4px; font-size:15px; text-shadow:0 1px 3px #000; text-align:center; }
   #barkBox.show { display:block; animation:barkIn .18s ease-out; }
@@ -145,7 +145,7 @@
   /* 触屏 HUD 重排：小地图去左上、血条组居中 */
   body.touch #minimapWrap { position: absolute; top: 12px; left: 12px; bottom: auto; }
   body.touch #gearHud { left:12px; top:154px; bottom:auto; max-width:160px; font-size:11px; }
-  body.touch #gearHud:not(.equipped) { display:none; }
+  body.touch #gearHud { pointer-events:auto; }
   body.touch #bottom { left: 50%; right: auto; transform: translateX(-50%); bottom: max(20px, env(safe-area-inset-bottom)); }
   body.touch #bars { width: 200px; gap: 5px; }
   body.touch .bar { height: 13px; }
