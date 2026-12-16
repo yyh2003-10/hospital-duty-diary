@@ -1435,10 +1435,10 @@ function buildEnvironment() {
   const floorMat = M(0xffffff, { tier: 'glossy', map: TEX.floor, roughness: 0.62, metalness: 0.0, roughnessMap: TEX.floorRough, bumpMap: TEX.floorRelief, bumpScale: 0.014, envMapIntensity: 0.55 });
   const ceilMat  = M(0xffffff, { tier: 'matte', map: TEX.ceil }); // E5
   const wallMat  = M(0xffffff, { tier: 'matte', map: TEX.wall, roughness: 0.9, bumpMap: TEX.wall, bumpScale: 0.008 });
-  const endMat   = M(0xe0e4dc, { roughness: 0.9 });
-  const wallPanelMat = M(0xd2dfd8, { roughness: 0.82 });
-  const wallRailMat = M(0x54877e, { roughness: 0.62, metalness: 0.08 });
-  const wallRailEdgeMat = M(0xc0cbc7, { roughness: 0.42, metalness: 0.22 });
+  const endMat   = M(0xe0e4dc, { tier: 'matte', roughness: 0.9 }); // E6
+  const wallPanelMat = M(0xd2dfd8, { tier: 'matte', roughness: 0.82 }); // E6
+  const wallRailMat = M(0x54877e, { tier: 'metal', roughness: 0.62, metalness: 0.08 }); // E6
+  const wallRailEdgeMat = M(0xc0cbc7, { tier: 'metal', roughness: 0.42, metalness: 0.22 }); // E6
 
   // 小型场景组件：只补视觉信息，位置避开导航矩形和门洞碰撞。
   function addIVStand(parent, x, z, accent = 0x6fa9b4) {
@@ -1447,7 +1447,7 @@ function buildEnvironment() {
     const base = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.19, 0.035, 12), metal);
     base.position.y = 0.04; g.add(base);
     for (const a of [0, Math.PI / 2, Math.PI, Math.PI * 1.5]) {
-      const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.012, 6, 10), M(0x4c5960, { roughness: 0.76 }));
+      const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.012, 6, 10), M(0x4c5960, { tier: 'metal', roughness: 0.76 })); // E6
       wheel.position.set(Math.cos(a) * 0.12, 0.035, Math.sin(a) * 0.12);
       wheel.rotation.x = Math.PI / 2; g.add(wheel);
     }
@@ -1458,11 +1458,11 @@ function buildEnvironment() {
     for (const sx of [-0.13, 0.13]) {
       const hook = new THREE.Mesh(new THREE.TorusGeometry(0.025, 0.007, 5, 10, Math.PI), metal);
       hook.position.set(sx, 1.43, 0); hook.rotation.x = Math.PI / 2; g.add(hook);
-      const bag = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.045, 0.16, 10), M(0xdcecf0, { transparent: true, opacity: 0.8, roughness: 0.18 }));
+      const bag = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.045, 0.16, 10), M(0xdcecf0, { tier: 'glossy', transparent: true, opacity: 0.8, roughness: 0.18 })); // E6
       bag.position.set(sx, 1.31, 0); g.add(bag);
-      const fluid = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.038, 0.075, 10), M(accent, { transparent: true, opacity: 0.72, roughness: 0.24 }));
+      const fluid = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.038, 0.075, 10), M(accent, { tier: 'plastic', transparent: true, opacity: 0.72, roughness: 0.24 })); // E6
       fluid.position.set(sx, 1.265, 0); g.add(fluid);
-      const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.48, 6), M(0x6b858b, { roughness: 0.55 }));
+      const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.48, 6), M(0x6b858b, { tier: 'plastic', roughness: 0.55 })); // E6
       tube.position.set(sx, 1.02, 0.02); tube.rotation.z = sx * 0.1; g.add(tube);
     }
     g.position.set(x, 0, z); g.traverse(o => { if (o.isMesh) o.castShadow = true; }); parent.add(g);
@@ -1471,15 +1471,15 @@ function buildEnvironment() {
 
   function addCurtain(parent, x, z, width = 1.8, rotation = 0) {
     const g = new THREE.Group();
-    const railMat = M(0x9da9a6, { metalness: 0.5, roughness: 0.42 });
-    const curtainMat = M(0xbedbd6, { transparent: true, opacity: 0.78, roughness: 0.95, side: THREE.DoubleSide });
+    const railMat = M(0x9da9a6, { tier: 'metal', metalness: 0.5, roughness: 0.42 }); // E6
+    const curtainMat = M(0xbedbd6, { tier: 'matte', transparent: true, opacity: 0.78, roughness: 0.95, side: THREE.DoubleSide }); // E6
     box(width, 0.035, 0.035, railMat, 0, 2.28, 0, g);
     for (let i = 0; i < 4; i++) {
       const panel = new THREE.Mesh(new THREE.BoxGeometry(width / 4 - 0.018, 1.34, 0.018), curtainMat);
       panel.position.set(-width / 2 + width * (i + 0.5) / 4, 1.58, 0);
       panel.rotation.y = (i % 2 ? 0.045 : -0.045);
       g.add(panel);
-      const seam = new THREE.Mesh(new THREE.BoxGeometry(0.012, 1.34, 0.024), M(0x9fcbc5, { roughness: 0.86 }));
+      const seam = new THREE.Mesh(new THREE.BoxGeometry(0.012, 1.34, 0.024), M(0x9fcbc5, { tier: 'matte', roughness: 0.86 })); // E6
       seam.position.set(panel.position.x + width / 8, 1.58, 0.014); g.add(seam);
     }
     g.position.set(x, 0, z); g.rotation.y = rotation; parent.add(g);
@@ -1488,8 +1488,8 @@ function buildEnvironment() {
 
   function addBench(parent, x, z, rotation = 0, color = 0x6f8d8b) {
     const g = new THREE.Group();
-    const wood = M(color, { roughness: 0.82 });
-    const metal = M(0x87938f, { metalness: 0.48, roughness: 0.48 });
+    const wood = M(color, { tier: 'matte', roughness: 0.82 }); // E6 木纹
+    const metal = M(0x87938f, { tier: 'metal', metalness: 0.48, roughness: 0.48 }); // E6
     box(1.65, 0.12, 0.42, wood, 0, 0.55, 0, g);
     box(1.65, 0.48, 0.09, wood, 0, 0.86, -0.16, g);
     for (const sx of [-0.62, 0.62]) {
@@ -1502,14 +1502,14 @@ function buildEnvironment() {
 
   function addSupplyShelf(parent, x, z, rotation = 0) {
     const g = new THREE.Group();
-    const frame = M(0x82938f, { metalness: 0.38, roughness: 0.58 });
-    const back = M(0xd4ded8, { roughness: 0.88 });
+    const frame = M(0x82938f, { tier: 'metal', metalness: 0.38, roughness: 0.58 }); // E6
+    const back = M(0xd4ded8, { tier: 'matte', roughness: 0.88 }); // E6
     for (const y of [0.42, 0.92, 1.42]) box(1.25, 0.06, 0.38, frame, 0, y, 0, g);
     for (const sx of [-0.62, 0.62]) box(0.05, 1.5, 0.38, frame, sx, 0.77, 0, g);
     box(1.18, 1.5, 0.025, back, 0, 0.77, -0.18, g);
     for (let row = 0; row < 3; row++) for (let col = 0; col < 3; col++) {
       const colors = [0xc8a45f, 0x7fa9b6, 0xc87e70, 0x8ea77a];
-      const parcel = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.22, 0.24), M(colors[(row + col) % colors.length], { roughness: 0.78 }));
+      const parcel = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.22, 0.24), M(colors[(row + col) % colors.length], { tier: 'matte', roughness: 0.78 })); // E6
       parcel.position.set(-0.42 + col * 0.42, 0.56 + row * 0.5, 0.02); g.add(parcel);
     }
     g.position.set(x, 0, z); g.rotation.y = rotation; g.traverse(o => { if (o.isMesh) o.castShadow = true; }); parent.add(g);
@@ -1524,10 +1524,10 @@ function buildEnvironment() {
     fc.rotation.x = -Math.PI / 2; fc.position.set(0, 0.002, corridor.z); fc.receiveShadow = true; world.add(fc);
   }
   // 中线导向带
-  const sm = new THREE.Mesh(new THREE.PlaneGeometry(1.6, CORRIDOR_HALF_L * 2), M(0xb9c4be, { roughness: 0.5 }));
+  const sm = new THREE.Mesh(new THREE.PlaneGeometry(1.6, CORRIDOR_HALF_L * 2), M(0xb9c4be, { tier: 'matte', roughness: 0.5 })); // E6
   sm.rotation.x = -Math.PI / 2; sm.position.y = 0.014; sm.receiveShadow = true; world.add(sm);
   for (const corridor of CROSS_CORRIDORS) {
-    const sc = new THREE.Mesh(new THREE.PlaneGeometry(corridor.halfLength * 2, 1.4), M(0xb9c4be, { roughness: 0.5 }));
+    const sc = new THREE.Mesh(new THREE.PlaneGeometry(corridor.halfLength * 2, 1.4), M(0xb9c4be, { tier: 'matte', roughness: 0.5 })); // E6
     sc.rotation.x = -Math.PI / 2; sc.position.set(0, 0.016, corridor.z); sc.receiveShadow = true; world.add(sc);
   }
 
@@ -1702,7 +1702,7 @@ function buildEnvironment() {
         const tray = box(0.78, 0.035, 0.34, 0xb6c7c2, -counterW * 0.28, deskTop + 0.02, r.side * 0.12, counter);
         tray.material.metalness = 0.28;
         for (let i = 0; i < 3; i++) {
-          const vial = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.16, 8), M([0xf1f4eb, 0x92c7d0, 0xe6cc82][i], { roughness: 0.45, transmission: 0.12 }));
+          const vial = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.16, 8), M([0xf1f4eb, 0x92c7d0, 0xe6cc82][i], { tier: 'glossy', roughness: 0.45, transmission: 0.12 })); // E6 玻璃
           vial.position.set(-counterW * 0.4 + i * 0.14, deskTop + 0.115, r.side * 0.12);
           counter.add(vial);
           const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.025, 8), M([0x3a7fb0, 0xc23b2e, 0x2e7d54][i]));
@@ -1999,6 +1999,42 @@ function buildEnvironment() {
       lightFixtures.push(l);
     }
   }
+
+  // ---- E6 场景细节第二轮：候诊椅、垃圾桶、湿滑提示 ----
+  function addTrashBin(parent, x, z) {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 0.5, 12), M(0x7a8a86, { tier: 'plastic', roughness: 0.6 }));
+    body.position.y = 0.25; g.add(body);
+    const top = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.18, 0.06, 12), M(0x5a6a66, { tier: 'plastic', roughness: 0.5 }));
+    top.position.y = 0.53; g.add(top);
+    g.position.set(x, 0, z); g.traverse(o => { if (o.isMesh) o.castShadow = true; }); parent.add(g);
+    return g;
+  }
+  function addWaitingChair(parent, x, z, rotation = 0) {
+    const g = new THREE.Group();
+    box(0.55, 0.06, 0.45, 0x6f8d8b, 0, 0.45, 0, g, { tier: 'matte', roughness: 0.82 });
+    box(0.55, 0.5, 0.06, 0x6f8d8b, 0, 0.7, -0.19, g, { tier: 'matte', roughness: 0.82 });
+    for (const sx of [-0.22, 0.22]) {
+      box(0.04, 0.45, 0.04, 0x87938f, sx, 0.22, 0.18, g, { tier: 'metal', metalness: 0.4, roughness: 0.5 });
+      box(0.04, 0.45, 0.04, 0x87938f, sx, 0.22, -0.18, g, { tier: 'metal', metalness: 0.4, roughness: 0.5 });
+    }
+    g.position.set(x, 0, z); g.rotation.y = rotation; g.traverse(o => { if (o.isMesh) o.castShadow = true; }); parent.add(g);
+    return g;
+  }
+  function addWetFloorSign(parent, x, z, rotation = 0) {
+    const g = new THREE.Group();
+    const stand = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.55, 0.04), M(0xf2c94c, { tier: 'plastic', roughness: 0.4 }));
+    stand.position.y = 0.275; g.add(stand);
+    g.position.set(x, 0, z); g.rotation.y = rotation; parent.add(g);
+    return g;
+  }
+  // 沿主走廊放置少量候诊椅、垃圾桶与湿滑提示（避开门洞与导航矩形）
+  addWaitingChair(world, 3.2, -26, 0);
+  addWaitingChair(world, 3.2, -24.8, 0);
+  addWaitingChair(world, -3.2, 12, Math.PI);
+  addTrashBin(world, 5.4, -12);
+  addTrashBin(world, -5.4, 8);
+  addWetFloorSign(world, 1.6, -4, Math.PI / 4);
 }
 
 buildEnvironment();
