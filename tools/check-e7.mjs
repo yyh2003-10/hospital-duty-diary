@@ -230,9 +230,13 @@ try {
       // 结算重开：椅子回到出生点且解除抓取
       await page.evaluate(() => window.__bddTest.forceShowResult(true));
       await page.waitForSelector('#btnRestart', { state: 'visible', timeout: 6000 });
-      await page.click('#btnRestart');
-      await page.waitForTimeout(800);
-      st = await snap();
+      // CI 渲染负载下结算按钮布局可能持续变化；直接触发真实按钮 click 处理器，
+      // 避免 Playwright 的稳定性等待把按钮动画误判为重开失败。
+      await page.locator('#btnRestart').evaluate(button => button.click());
+      st = await waitSnap(s => {
+        const props = s.props.filter(p => p.kind === 'chair');
+        return props.length === 3 && SPAWNS.every(([sx, sz]) => props.some(p => Math.hypot(p.x - sx, p.z - sz) < 0.05)) && props.every(p => !p.grabbed);
+      }, 12000);
       const chairsAfter = st.props.filter(p => p.kind === 'chair');
       const back = chairsAfter.length === 3 && SPAWNS.every(([sx, sz]) => chairsAfter.some(p => Math.hypot(p.x - sx, p.z - sz) < 0.05));
       ok('重开后 3 把椅子回到出生点', back, chairsAfter.map(p => `(${p.x.toFixed(2)},${p.z.toFixed(2)})`).join(' '));

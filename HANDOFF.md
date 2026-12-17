@@ -482,6 +482,8 @@
 
 **验证**：`node --check src/main.js src/pushables.js tools/check-e7.mjs` 通过；`node tools/check-e7.mjs` 全部 PASS；`node tools/check-all.mjs` 26 套全部通过（`########## 全部检查通过 ##########`，退出码 0；原始逻辑保留率 97.1%，2436/2509，含 Chrome 冒烟）；`npm run build` 退出码 0（`dist/index.html` 918.67 kB │ gzip 266.51 kB）；`git diff --check` 通过。
 
+**CI 复核（2026-12-17）**：E7 首次推送的 Pages 工作流 run `49944495038` 在 `check-e7` 结尾失败；抓取、推行、撞墙与撞敌断言均通过，失败发生在 Playwright 点击重开按钮时等待按钮布局稳定超时。检查现改为调用同一按钮的 DOM `click` 处理器，并等待椅子回到出生点且抓取清空。修正后逐文件 `node --check`、`node tools/check-e7.mjs`、`node tools/check-all.mjs`（26 套）、`npm run build`（918.67 kB，gzip 266.51 kB）及 `git diff --check` 均通过；新 Pages 部署与线上验收待本次提交后记录。
+
 **未做/未验证**：真实 GPU/手机帧率与推行手感；椅子在无头截图之外的实际画面观感（是否压墙裙、挡门洞等）需人工试看；触屏端抓取/推行只依赖既有 F 情境键接线，未单独做触屏端到端操作验证。
 
 - **B3 后续真机项**：真实设备帧率与触感仍需真机验收（本轮用 ?touch 无头触控尺寸与分级降级逻辑断言替代）。
