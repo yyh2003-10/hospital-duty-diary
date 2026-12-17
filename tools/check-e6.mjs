@@ -36,10 +36,15 @@ ok('scrub 走 matte', mainSrc.includes("tier: 'matte', roughness: 0.86"));
 ok('木纹 addBench 走 matte', mainSrc.includes("const wood = M(color, { tier: 'matte', roughness: 0.82 })")); // E6 木纹
 ok('玻璃 vial 走 glossy', mainSrc.includes("tier: 'glossy', roughness: 0.45, transmission: 0.12"));
 ok('窗帘织物 matte', mainSrc.includes("tier: 'matte', transparent: true, opacity: 0.78, roughness: 0.95"));
-ok('候诊椅函数存在', mainSrc.includes('function addWaitingChair'));
+ok('候诊椅已改为可推设备（E7）', mainSrc.includes('function buildChairMesh') && !mainSrc.includes('function addWaitingChair'));
 ok('垃圾桶函数存在', mainSrc.includes('function addTrashBin'));
 ok('湿滑提示函数存在', mainSrc.includes('function addWetFloorSign'));
-ok('E6 场景细节已放置', mainSrc.includes('addWaitingChair(world, 3.2, -26, 0)'));
+ok('E6 候诊椅位置保留（E7 生成）', mainSrc.includes("['chair', { x: 3.75, z: -23.6, yaw: 0 }]"));
+ok('E6 垃圾桶不在墙外', !mainSrc.includes('addTrashBin(world, -5.4, 8)') && mainSrc.includes('addTrashBin(world, -3.9, 8)'));
+ok('E6 湿滑提示避开 NPC 路线', !mainSrc.includes('addWetFloorSign(world, 1.6, -4') && mainSrc.includes('addWetFloorSign(world, 1.7, -15'));
+ok('E6 候诊椅不再用静态碰撞体', !/WORLD_COLLIDERS\.push\(\{ x, z, radius: 0\.34 \}\)/.test(mainSrc));
+ok('E6 垃圾桶有碰撞体', /WORLD_COLLIDERS\.push\(\{ x, z, radius: 0\.25 \}\)/.test(mainSrc));
+ok('E6 湿滑提示有碰撞体', /WORLD_COLLIDERS\.push\(\{ x, z, radius: 0\.2 \}\)/.test(mainSrc));
 // E4 回归
 ok('MAT_TIERS 表仍在', mainSrc.includes('MAT_TIERS'));
 const postSrc = fs.readFileSync(path.join(root, 'src', 'postfx.js'), 'utf8');

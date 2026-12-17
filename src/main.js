@@ -2008,33 +2008,21 @@ function buildEnvironment() {
     const top = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.18, 0.06, 12), M(0x5a6a66, { tier: 'plastic', roughness: 0.5 }));
     top.position.y = 0.53; g.add(top);
     g.position.set(x, 0, z); g.traverse(o => { if (o.isMesh) o.castShadow = true; }); parent.add(g);
-    return g;
-  }
-  function addWaitingChair(parent, x, z, rotation = 0) {
-    const g = new THREE.Group();
-    box(0.55, 0.06, 0.45, 0x6f8d8b, 0, 0.45, 0, g, { tier: 'matte', roughness: 0.82 });
-    box(0.55, 0.5, 0.06, 0x6f8d8b, 0, 0.7, -0.19, g, { tier: 'matte', roughness: 0.82 });
-    for (const sx of [-0.22, 0.22]) {
-      box(0.04, 0.45, 0.04, 0x87938f, sx, 0.22, 0.18, g, { tier: 'metal', metalness: 0.4, roughness: 0.5 });
-      box(0.04, 0.45, 0.04, 0x87938f, sx, 0.22, -0.18, g, { tier: 'metal', metalness: 0.4, roughness: 0.5 });
-    }
-    g.position.set(x, 0, z); g.rotation.y = rotation; g.traverse(o => { if (o.isMesh) o.castShadow = true; }); parent.add(g);
+    WORLD_COLLIDERS.push({ x, z, radius: 0.25 });
     return g;
   }
   function addWetFloorSign(parent, x, z, rotation = 0) {
     const g = new THREE.Group();
     const stand = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.55, 0.04), M(0xf2c94c, { tier: 'plastic', roughness: 0.4 }));
     stand.position.y = 0.275; g.add(stand);
-    g.position.set(x, 0, z); g.rotation.y = rotation; parent.add(g);
+    g.position.set(x, 0, z); g.rotation.y = rotation; g.traverse(o => { if (o.isMesh) o.castShadow = true; }); parent.add(g);
+    WORLD_COLLIDERS.push({ x, z, radius: 0.2 });
     return g;
   }
-  // 沿主走廊放置少量候诊椅、垃圾桶与湿滑提示（避开门洞与导航矩形）
-  addWaitingChair(world, 3.2, -26, 0);
-  addWaitingChair(world, 3.2, -24.8, 0);
-  addWaitingChair(world, -3.2, 12, Math.PI);
+  // 沿主走廊靠墙放置垃圾桶与湿滑提示，避开装饰门、通道口、NPC 路线与导航路点；候诊椅 E7 改为可推设备，见 initPushables
   addTrashBin(world, 5.4, -12);
-  addTrashBin(world, -5.4, 8);
-  addWetFloorSign(world, 1.6, -4, Math.PI / 4);
+  addTrashBin(world, -3.9, 8);
+  addWetFloorSign(world, 1.7, -15, Math.PI / 4);
 }
 
 buildEnvironment();
@@ -4659,6 +4647,7 @@ const PUSHABLE_MARK = {
   cart: { label: '护理小推车', color: '#ffd75e', hint: '附近有护理小推车 · 按 F 抓住可快速推行', grabHint: '推车已绑定 · 移速 +32% · 撞击更狠' },
   therapy_unit: { label: '理疗仪', color: '#64d0e8', hint: '附近有理疗仪 · 按 F 抓住可借力推行', grabHint: '理疗仪已绑定 · 移速 +16% · 撞击最猛' },
   screen: { label: '隔离屏风', color: '#9fe8c8', hint: '附近有隔离屏风 · 按 F 抓住可推过去挡路', grabHint: '屏风已绑定 · 移速 +20% · 躲在后面敌人难直线打到你' },
+  chair: { label: '候诊椅', color: '#b7d8d4', hint: '附近有候诊椅 · 按 F 抓住可拖过来挡路', grabHint: '候诊椅已绑定 · 移速 +25% · 撞人较轻' },
 };
 const GRAB_RANGE = 2.2;
 let lastPropRegion = '';
@@ -5020,16 +5009,31 @@ function buildScreenMesh() {
   return g;
 }
 
+function buildChairMesh() {
+  const g = new THREE.Group();
+  box(0.55, 0.06, 0.45, 0x6f8d8b, 0, 0.45, 0, g, { tier: 'matte', roughness: 0.82 });
+  box(0.55, 0.5, 0.06, 0x6f8d8b, 0, 0.7, -0.19, g, { tier: 'matte', roughness: 0.82 });
+  for (const sx of [-0.22, 0.22]) {
+    box(0.04, 0.45, 0.04, 0x87938f, sx, 0.22, 0.18, g, { tier: 'metal', metalness: 0.4, roughness: 0.5 });
+    box(0.04, 0.45, 0.04, 0x87938f, sx, 0.22, -0.18, g, { tier: 'metal', metalness: 0.4, roughness: 0.5 });
+  }
+  g.traverse(o => { if (o.isMesh) o.castShadow = true; });
+  return g;
+}
+
 function initPushables() {
   const spawns = [
     ['cart', { x: -26, z: 29.5 }],
     ['cart', { x: -31, z: 3 }],
     ['therapy_unit', { x: -36, z: 29.5 }],
     ['screen', { x: -30, z: 40 }],
+    ['chair', { x: 3.75, z: -23.6, yaw: 0 }],
+    ['chair', { x: 3.75, z: -22.4, yaw: 0 }],
+    ['chair', { x: -3.75, z: 16.5, yaw: Math.PI }],
   ];
   for (const [kind, at] of spawns) {
-    const prop = pushables.spawn(kind, at);
-    const mesh = kind === 'cart' ? buildCartMesh() : kind === 'screen' ? buildScreenMesh() : buildTherapyMesh();
+    const prop = pushables.spawn(kind, { x: at.x, z: at.z }, { yaw: at.yaw || 0 });
+    const mesh = kind === 'cart' ? buildCartMesh() : kind === 'screen' ? buildScreenMesh() : kind === 'chair' ? buildChairMesh() : buildTherapyMesh();
     mesh.position.set(prop.pos.x, 0, prop.pos.z);
     mesh.rotation.y = prop.spawn.yaw;
     world.add(mesh);

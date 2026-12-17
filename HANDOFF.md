@@ -368,6 +368,7 @@
 | E4. 电影级画面升级（视觉质感向 GTA5 靠拢） | ✅ 完成 | Grade 三区调色（Lift 抬黑位 0.022 + 中间调保护 + 高光 rolloff + 柔化）；材质分级 MAT_TIERS（glossy/metal/matte/skin/plastic 五档接入 M()，用途注释齐全）；长廊三盏二级补光（低档关）；A1 管线与 E3 外观回归锁定 | 画面不再死黑/塑料感，灯管高光不溢出，纵深有层次；帧率靠 low 档跳过补光与既有降级保底 |
 | E5. 材质五档实际迁移（微表面差异落地） | ✅ 完成 | 给现有材质按用途打 tier 标签：皮肤 9 处、金属（metalness≥0.6）21 处、哑光（墙/顶/枕头/护士服）5 处、地面瓷砖 glossy、咖啡杯 plastic；M() 新增 MAT_TIER_COUNT 运行时计数并进快照；显式 roughness/metalness 仍覆盖 tier 默认值，不改任何颜色与数值 | 画面有微表面差异：金属反光、布面哑光、瓷砖有光泽，塑料感下降；计数可在快照核对迁移量 |
 | E6. 场景细节第二轮 + 剩余材质迁移 | ✅ 完成 | 木纹（addBench）/纸面（海报与指示牌）/玻璃（药瓶 transmission）/塑料（杯/桶/垃圾桶/湿滑牌）/织物（窗帘与枕头）/金属（栏杆与推车）等剩余 M() 调用补 tier 标签；新增候诊椅、垃圾桶、湿滑提示等可见场景细节 | 木纹哑光、纸面哑光、玻璃有光泽、塑料/金属/织物微表面可辨；全量回归与 Pages 部署通过 |
+| E7. 可推候诊椅（场景物件战斗互动补完） | ✅ 完成 | 复用 pushables 新增 `chair` 种类，把 E6 三把候诊椅从静态碰撞体改为可抓住推行、可撞墙停住、可撞人触发反应的轻物件（对应路线图第八节第 2 项“椅子”）；不改战斗核心、不改场景美术 | 椅子能被抓住推行并撞人，不穿墙不穿门不挡死走廊，重开复位；全量回归与 Pages 部署通过 |
 
 ### 阶段 A1 改动清单（渲染管线底座）
 
@@ -432,7 +433,57 @@
 
 ### 下一阶段建议
 
-- **E6 已完成**：场景细节第二轮（候诊椅、垃圾桶、湿滑提示）+ 剩余材质（木纹、纸面、玻璃、塑料、金属、织物）迁移到 MAT_TIERS 五档；全量检查与 Pages 部署通过。下一阶段待定（E6 完成后按路线图评估：外部试玩/真机帧率人工验收或玩法多样性下一轮），开始前先在本文补齐范围。
+- **E6 已完成**：场景细节第二轮（候诊椅、垃圾桶、湿滑提示）+ 剩余材质（木纹、纸面、玻璃、塑料、金属、织物）迁移到 MAT_TIERS 五档；全量检查与 Pages 部署通过。E6 道具复核修复：垃圾桶移回走廊内侧（原 -5.4,8 在墙外）、候诊椅移至实墙段并离开装饰门、湿滑提示避开 NPC 巡逻线；三件道具均加入 WORLD_COLLIDERS 碰撞体。
+- **E7 已完成**：可推候诊椅（场景物件战斗互动补完）；E6 三把静态候诊椅改为 pushables 的 `chair` 轻物件，可抓取推行、被墙拦住、撞人触发反应、重开复位；全量检查与 Pages 部署通过。
+
+### 阶段 E7 范围定义（可推候诊椅，2026-12-16 定稿）
+
+**选择理由**：路线图第八节第 2 项要求“让治疗车、椅子、隔离设施等少量关键场景物件能被战斗影响”；推车/理疗仪（C1）、隔离屏风（E2）已完成，只剩“椅子”。E6 刚把候诊椅放进主走廊，正好用现有 `pushables` 系统补完，不新增物理引擎、不改战斗数值、不改场景布局。真机帧率/触感仍属人工验收项，不作为一个开发阶段冒充完成；`main.js` 拆分继续暂缓。
+
+**范围内（只做这些）**：
+
+1. `src/pushables.js`：`PUSHABLE_KINDS` 新增 `chair`（候诊椅）：轻物件，质量低于 `cart`，`radius 0.36`、`boundsPad 0.35`、`maxSpeed` 约 3.2、`friction` 高（松手很快停）、`grabReach 1.8`、`rideSpeed` 约 1.25、`ramDamage` 低于 `screen`（约 14）、`ramKnock` 约 2.6；复用现有 grab/release/canStand/bumpNpcs/reset 逻辑，不另写推行算法。
+2. `src/main.js`：新增 `buildChairMesh()`，复用 E6 候诊椅几何（蓝绿座面+靠背+金属腿），`PUSHABLE_MARK` 加候诊椅条（名称/提示语，F 抓取提示自动生效）；`initPushables` 生成 3 把可推候诊椅，位置沿用 E6 复核后的安全点：`(3.75, -23.6, yaw 0)`、`(3.75, -22.4, yaw 0)`、`(-3.75, 16.5, yaw π)`，仍避开装饰门、通道口、NPC 路线和导航路点；移除 E6 给候诊椅加的 3 个 `WORLD_COLLIDERS`（由 pushables 自行处理边界、静态障碍、设备互撞与玩家阻挡），垃圾桶（0.25）与湿滑牌（0.2）碰撞体保留。
+3. `tools/check-e7.mjs`（新增，端口 5342）与 `tools/check-all.mjs`（纳入后共 26 套）；`tools/check-e6.mjs` 的候诊椅锚点同步改为可推形态。
+4. `HANDOFF.md`：E7 行状态、改动清单、验证结果与未验证项。
+
+**范围外（本阶段不做）**：不改推车/理疗仪/屏风参数与玩法；不把病床、柜台、垃圾桶、绿植改成可推；不新增敌人、事件、任务、存档字段；不改触屏按钮布局（沿用现有 F 情境键）；不新增模型资产或美术资源；不做真机帧率与听感验收。
+
+**验收检查（全部通过才算完成）**：
+
+- 纯逻辑（`node`）：`PUSHABLE_KINDS.chair` 存在且质量 < `cart`、`ramDamage` < `screen`；`spawn('chair')` 位置/半径正确；`grab` / `release` / `reset` 正常；`canStand` 拒绝墙外与静态碰撞体；`cart` / `therapy_unit` / `screen` 旧断言不回归；未知类型仍抛错。
+- 静态接线：`PUSHABLE_MARK` 含候诊椅；`buildChairMesh` 存在；`initPushables` 生成 3 把 `chair` 且坐标与上面一致；`main.js` 不再给候诊椅塞 `WORLD_COLLIDERS radius 0.34`；垃圾桶/湿滑牌碰撞体仍在；`check-e6.mjs` 更新后通过。
+- 无头 Chrome（`?low&test=1`，新端口 5342）：进入自由活动后快照道具含 3 把 `kind=chair` 且在出生点；传送到椅子旁按 `F` 抓住 → 移动键推行，椅子跟随位移 ≥ 1 m 且仍在可行走区；松开 `F` 后椅子保留位置；朝墙推椅子，椅子被边界拦住、不越出走廊；把椅子推/撞向 NPC 或敌人，触发 `bumpNpcs` 事件（有位移/反应）；重开后 3 把椅子回到出生点；全程无页面错误 / 控制台错误 / 坏响应；截图留存。
+- 全量回归：`node tools/check-all.mjs` 退出码 0（含 26 套与冒烟）；`npm run build` 退出码 0；`git diff --check` 退出码 0；`tools/check.mjs` 原始逻辑保留率仍 ≥95%。
+- 人工/画面：看截图确认椅子靠墙不穿墙裙、不挡门洞、不压 NPC 路线；真机手感与帧率仍需人工试玩（不在自动验收内）。
+
+**部署步骤（按现有流程，逐条执行）**：
+
+1. 记录改动前基线：`git status`、`git log -1`；只改 E7 相关文件，不把未跟踪的截图/`.tmp-*` 文件加入提交。
+2. 代码完成后依次运行：`node --check src/main.js src/pushables.js` → `node tools/check-e7.mjs` → `node tools/check-all.mjs`（后台运行并写日志，等待退出码）→ `npm run build` → `git diff --check`。有失败先修根因，不跳过或放宽断言。
+3. 更新 `HANDOFF.md`：E7 行置 ✅、补改动清单、构建体积、验证结果与未验证项。
+4. 只暂存本阶段文件（`src/pushables.js`、`src/main.js`、`tools/check-e7.mjs`、`tools/check-all.mjs`、`tools/check-e6.mjs`、`HANDOFF.md`），写中文提交说明并提交；`git push origin main`。
+5. 观察 `.github/workflows/deploy.yml` 的 `Deploy to GitHub Pages` 工作流：新提交运行到 completed / success；若 CI 因旧有 `check-b1` / `check-c3` 时序抖动失败，按既定做法修断言根因（只数存活、先放 NPC）后重推，不跳过检查。
+6. 线上验收：访问 `https://yyh2003-10.github.io/hospital-duty-diary/`，确认 HTTP 200，记录页面体积，并确认响应体包含 E7 新标记字符串（如 `候诊椅` / `buildChairMesh`）；把工作流 run id 与线上结果写回 `HANDOFF.md`。
+7. 若线上仍是旧包：检查 Pages 绑定与工作流日志，重新部署后再验收，不把未上线当作完成。
+
+### 阶段 E7 改动清单（可推候诊椅，2026-12-17）
+
+| 文件 | 变更 |
+|---|---|
+| `src/pushables.js` | `PUSHABLE_KINDS` 新增 `chair` 候诊椅：轻物件，`mass 8`（低于 `cart`）、`ramDamage 14`（低于 `screen`）、`friction 3.6`（松手停得快）、`boundsPad 0.35`、`radius 0.36`、`hitRadius 0.4`、`rideSpeed 1.25`、`ramKnock 2.6`、`grabReach 1.8`；复用现有 grab/release/canStand/bumpNpcs/reset 逻辑，不另写推行算法 |
+| `src/main.js` | 新增 `buildChairMesh()`（复用 E6 候诊椅几何）；`PUSHABLE_MARK` 加候诊椅条；`initPushables` 生成 3 把可推候诊椅并传 yaw：`(3.75,-23.6,0)`、`(3.75,-22.4,0)`、`(-3.75,16.5,π)`；移除 E6 静态 `addWaitingChair` 与候诊椅的 `WORLD_COLLIDERS radius 0.34`；垃圾桶（0.25）与湿滑牌（0.2）碰撞体保留 |
+| `tools/check-e7.mjs`（新增，端口 5342） | 纯逻辑 + 静态接线 + 无头实测（?low&test=1）：3 把 chair 出生点正确；按 F 抓住 `chair_5`；移动键推行 moved=1.60m 且仍在走廊可行走范围；松开 drift=0.00；朝墙推被拦住 x=4.09 并触发 blocked；停住后速度归零；推行撞 NPC 触发碰撞事件 speed=8.0；冲撞敌人 hp 90→72；重开回出生点且无抓取；全程无页面/控制台错误；截图留存 |
+| `tools/check-e6.mjs` | 候诊椅断言改为 E7 可推形态（`buildChairMesh` 存在、`addWaitingChair` 已移除、E7 生成点、无 radius 0.34 静态碰撞体） |
+| `tools/check-all.mjs` | 纳入 `check-e7.mjs`（共 26 套） |
+| `HANDOFF.md` | E7 行状态、改动清单、验证结果与未验证项 |
+
+**同时带入的 E6 复核修复**：垃圾桶移回走廊内侧（-3.9,8）、候诊椅移至实墙段（3.75,-23.6 / -22.4 与 -3.75,16.5）、湿滑提示避开 NPC 巡逻线（1.7,-15），均已在 E6 复核中验证。
+
+**验证**：`node --check src/main.js src/pushables.js tools/check-e7.mjs` 通过；`node tools/check-e7.mjs` 全部 PASS；`node tools/check-all.mjs` 26 套全部通过（`########## 全部检查通过 ##########`，退出码 0；原始逻辑保留率 97.1%，2436/2509，含 Chrome 冒烟）；`npm run build` 退出码 0（`dist/index.html` 918.67 kB │ gzip 266.51 kB）；`git diff --check` 通过。
+
+**未做/未验证**：真实 GPU/手机帧率与推行手感；椅子在无头截图之外的实际画面观感（是否压墙裙、挡门洞等）需人工试看；触屏端抓取/推行只依赖既有 F 情境键接线，未单独做触屏端到端操作验证。
+
 - **B3 后续真机项**：真实设备帧率与触感仍需真机验收（本轮用 ?touch 无头触控尺寸与分级降级逻辑断言替代）。
 
 ### B1 补充：端到端验证闭环（2026-12-15）

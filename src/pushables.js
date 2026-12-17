@@ -93,6 +93,29 @@ export const PUSHABLE_KINDS = {
     ramKnock: 3.2,
     isScreen: true,
   },
+  // E7 候诊椅：很轻的椅子，推起来容易、松手很快停住；撞人伤害最低，主要用来拖过来挡路或缓一下敌人
+  chair: {
+    id: 'chair',
+    label: '候诊椅',
+    size: [0.55, 0.95, 0.45],
+    radius: 0.36,
+    hitRadius: 0.4,
+    boundsPad: 0.35,
+    mass: 8,
+    maxSpeed: 3.2,
+    accel: 14,
+    pushRatio: 1,
+    friction: 3.6,
+    stopSpeed: 0.12,
+    turnRate: 14,
+    bumpSpeed: 0.9,
+    bumpCooldown: 0.8,
+    bumpSlow: 0.7,
+    grabReach: 1.8,
+    rideSpeed: 1.25,
+    ramDamage: 14,
+    ramKnock: 2.6,
+  },
 };
 
 const DEFAULT_PLAYER_RADIUS = 0.34;
