@@ -1,0 +1,893 @@
+
+========== check.mjs ==========
+PASS 基线文件存在
+PASS 基线行数=3342(+末尾空段)  got 3343
+PASS 原始逻辑保留率>=95%  97.1% (2436/2509)
+PASS 存在 src/config.js
+PASS 存在 src/data.js
+PASS 存在 src/main.js
+PASS 存在 index.html
+PASS 存在 dist/index.html
+PASS 保留 function buildEnvironment()
+PASS 保留 function buildCharacter(role)
+PASS 保留 const AudioSys = {
+PASS 保留 function loop()
+PASS 保留 function startGame(
+PASS 保留 function updateEnemies(dt)
+PASS 保留 function updateAmbientNPCs(dt)
+PASS 保留 function startSandboxIncident()
+PASS 保留 blockRoomWallCrossing 逻辑
+PASS 数据表 AV
+PASS 数据表 L
+PASS 数据表 STORY
+PASS 数据表 AMBIENT_DEFS
+PASS 数据表 ENEMY_DEFS
+PASS 数据表 FAMILY_NAMES
+PASS 数据表 PLACES
+PASS 数据表 TASKS
+PASS CROSS_Z 由 config 导出
+PASS data.js 导入 CROSS_Z
+PASS main.js 导入 config 常量
+PASS main.js 导入导航层
+PASS 敌人追击调用导航寻路
+PASS 穿墙判定驱动寻路
+PASS 碰撞 401门进  x=7.00
+PASS 碰撞 401门出  x=3.00
+PASS 碰撞 401挡进  x=3.90
+PASS 碰撞 401挡出  x=5.10
+PASS 碰撞 403门进  x=-7.00
+PASS 碰撞 403挡进  x=-3.90
+PASS 碰撞总计 6/6
+
+==== 全部通过 ====
+
+========== check-nav.mjs ==========
+PASS 路点全部可行走
+PASS 边均不穿墙
+PASS 主走廊直线畅通
+PASS 非门洞直插病房被挡
+PASS 门洞直线可通行
+PASS 走廊→401床 有路径  点数=10
+PASS 走廊→401床 每段不穿墙
+PASS 401床→403床 有路径  点数=22
+PASS 401床→403床 每段不穿墙
+PASS 401床→十字东端 有路径  点数=19
+PASS 401床→十字东端 每段不穿墙  []
+PASS 走廊→治疗室 有路径  点数=4
+PASS 走廊→治疗室 每段不穿墙  []
+PASS 治疗室房内可行走
+PASS 走廊→处置换药室  点数=4
+PASS 处置换药室房内可行走
+PASS 走廊→医生办公室  点数=4
+PASS 医生办公室房内可行走
+PASS 走廊→抢救室  点数=4
+PASS 抢救室房内可行走
+PASS 主走廊跨医生办公室墙平面 不挡人
+PASS 主走廊跨配药室/换药室墙平面 不挡人
+PASS 主走廊跨 401 门墙平面 不挡人
+PASS 横走廊跨 401 门墙平面 不挡人
+PASS 横走廊跨 403 门墙平面 不挡人
+PASS 非门洞进 401 被挡
+PASS 非门洞进医生办公室被挡
+PASS 门洞进 401 可通行
+
+路点数=184 边数=183
+==== 全部通过 ====
+
+========== check-npc.mjs ==========
+PASS 3 位关键 NPC
+PASS 普通人群存在且轻量
+PASS 关键人物有身份/性格/日程
+PASS 日程时段0=巡逻
+PASS 日程时段1=等待
+PASS 日程时段2=巡逻不同点
+PASS 日程循环
+PASS 平静时按日程巡逻
+PASS 等待时段行为=wait
+PASS 受击情绪=fearful
+PASS 行为转为flee
+PASS 受击记入记忆
+PASS 受击降低关系
+PASS 情绪衰减恢复calm  emotionT=0.00
+PASS 恢复后行为回日程
+PASS 交谈提升关系  rel=0.36
+PASS 敌对关系为负  rel=-1.00
+PASS 敌对时选敌对台词  你别过来，我这把老骨头经不起折腾。
+PASS 普通人群可巡逻
+PASS 目击写入记忆
+
+==== 全部通过 ====
+
+========== check-events.mjs ==========
+PASS 三种事件定义
+PASS 战斗类事件可升级
+PASS 设备故障为氛围事件
+PASS 事件触发成功
+PASS 同类事件不重复触发
+PASS 冷却期间无法再触发
+PASS 经历酝酿阶段
+PASS 放任后 violent 结局  result=violent
+PASS violent 结局计数
+PASS 结局写入日志
+PASS 安抚成功返回true
+PASS peaceful 结局
+PASS 安抚后不可再安抚
+PASS peaceful 写入日志
+PASS 氛围事件 expired 结局
+PASS 氛围事件不触发战斗
+PASS 按位置找到事件
+PASS 远处找不到事件
+PASS 自动触发产生事件  log=4
+
+==== 全部通过 ====
+
+========== check-items.mjs ==========
+PASS ITEM_DEFS 存在且非空  count=12
+PASS 物品 id 唯一  med_bottle_blue,med_box_white,tool_extinguisher,container_bucket,med_syringe,med_syringe_giant,med_scalpel,med_forceps,med_moxa,med_pill,tool_coffee,med_defib
+PASS 物品字段齐全
+PASS shape 全部合法
+PASS category 全部合法
+PASS size 均为三元正数
+PASS 每种物品都有可执行效果参数
+PASS 存在物品 med_bottle_blue
+PASS 存在物品 med_box_white
+PASS 存在物品 tool_extinguisher
+PASS 存在物品 container_bucket
+PASS 存在物品 med_syringe
+PASS 存在物品 med_syringe_giant
+PASS 存在物品 med_scalpel
+PASS 存在物品 med_forceps
+PASS 存在物品 med_moxa
+PASS 存在物品 med_pill
+PASS 存在物品 med_defib
+PASS 存在物品 tool_coffee
+PASS main.js 导入 ITEM_DEFS
+PASS 定义 worldItems 数组
+PASS 定义 spawnItem 函数
+PASS 定义 nearestPickupable 函数
+PASS 定义 tryPickupItem 函数
+PASS 触屏情境键按场景互动、拾取/使用、护理或丢下
+PASS 奔跑并入摇杆外圈，不再显示独立奔跑键
+PASS 触屏按钮有手机横屏尺寸规则
+PASS 场景物品可装备并可丢下
+PASS 药品实际恢复生命值并消耗
+PASS 灭火器实际造成伤害、眩晕并消耗次数
+PASS 灭火器与投掷方向跟随相机准星
+PASS 投掷物实际命中目标并可回收
+PASS 医疗武器技能实际命中有减速/灼烧/眩晕
+PASS 针管/艾棒/除颤在挥击与技能上带特性
+PASS 重开会恢复物品初始位置和可拾取状态
+PASS 手机和平板状态提示使用触屏文案
+PASS 水桶通过 spawnItem 生成
+PASS 灭火器通过 spawnItem 生成
+PASS 治疗车蓝色药瓶通过 spawnItem 生成
+PASS 治疗车白色药盒通过 spawnItem 生成
+PASS 治疗车针管通过 spawnItem 生成
+PASS 治疗车止痛药丸通过 spawnItem 生成
+PASS 抢救车除颤电极板通过 spawnItem 生成
+PASS 抢救车手术刀通过 spawnItem 生成
+PASS 墙边艾棒通过 spawnItem 生成
+PASS 墙边镊子通过 spawnItem 生成
+PASS 旧水桶 CylinderGeometry 硬编码已移除
+
+物品总数=12  worldItems 实例由 spawnItem 在 buildEnvironment 中注册
+
+========== check-task-flow.mjs ==========
+PASS 主线任务 id 唯一
+PASS 签到后进入生命体征护理
+PASS 生命体征后可选择冲突或配药
+PASS 冲突优先路线完整且无重复
+PASS 配药优先路线完整且无重复
+PASS 两种选择产生不同任务顺序
+PASS 分支任务已完成时不会卡住  4
+
+==== 全部通过 ====
+
+========== check-story-graph.mjs ==========
+PASS 推车事件需要附近身份
+PASS 有家属身份时推车事件可触发
+PASS 有患者身份时推车事件可触发
+PASS 保安事件没有保安时不可触发
+PASS 保安事件有保安时可触发
+
+==== 全部通过 ====
+
+========== check-pushables.mjs ==========
+PASS 玩家移动可以推开护理小推车  x=0.120
+PASS 推车撞击站立 NPC 会发出碰撞事件  speed=2.96
+PASS 碰撞事件包含方向和力度
+PASS 倒地 NPC 会被推行设备跳过
+PASS 重开恢复设备位置与速度
+PASS 主循环把设备撞人接入敌人轻度伤害
+PASS 主循环把设备撞人接入 NPC 反应
+
+==== 推行设备检查通过 ====
+
+========== check-enemy-motion.mjs ==========
+PASS 醉酒者步态调用基础行走动画
+PASS 醉酒者步态包含摇摆重心
+PASS 科长和头目步态都有独立姿态
+PASS 醉酒者受击会摆臂失衡
+PASS 科长受击会收臂并侧转
+PASS 格挡动作同时抬起双臂
+
+==== 敌人动作检查通过 ====
+
+========== check-visual.mjs ==========
+PASS postfx 包含 EffectComposer
+PASS postfx 包含 RenderPass
+PASS postfx 包含 GTAOPass
+PASS postfx 包含 UnrealBloomPass
+PASS postfx 包含 OutputPass
+PASS postfx 包含 ShaderPass
+PASS postfx 包含 export function createPostFX(
+PASS postfx 包含 export function detectQualityTier(
+PASS GTAO 环境光遮蔽接入
+PASS 泛光参数（阈值/强度）
+PASS 调色着色器：暗角/颗粒/分离色调/色散/受击/警报
+PASS HalfFloat HDR 渲染目标
+PASS 高端档 MSAA 4x
+PASS 三档画质（high/medium/low）
+PASS 低配/软件渲染降档
+PASS 帧率降级关闭 AO/Bloom
+PASS mood 平滑更新
+PASS main 导入 postfx 模块
+PASS main 创建后处理管线
+PASS 低画质档直接渲染、跳过后期（降低延迟）
+PASS 低画质档跳过环境反射（省性能）
+PASS 支持 ?quality= 手动指定画质
+PASS 主循环走后处理渲染
+PASS resize 同步后处理尺寸
+PASS 受击/警报/怒气传入调色
+PASS 低帧率降级调用 degrade
+PASS 导入 RoomEnvironment 环境反射
+PASS 材质默认环境反射强度
+PASS 柔和阴影 + 2048 阴影贴图
+PASS 地面粗糙度贴图（光泽变化）
+PASS 灯管自发光提升到泛光阈值
+PASS 无 postfx 时回退基础渲染
+PASS atmosphere 包含 export function createAtmosphere(
+PASS atmosphere 包含 export function zoneTintColor(
+PASS atmosphere 包含 export const ZONE_PALETTE
+PASS atmosphere 包含 export const ZONE_CSS
+PASS 分区色覆盖主要科室
+PASS 分区补光控制在高端 4 盏 / 中端 2 盏
+PASS 灯箱标识按房间自动生成（含分区配色）
+PASS 灯箱保持稳定（不做接触不良闪烁）
+PASS 地面导视色带
+PASS 地面污渍与拖地水迹
+PASS 尘埃与淡雾按画质档启用
+PASS 房间天花板分区色灯板
+PASS 警报时分区灯/标识联动压暗
+PASS main 导入并创建 atmosphere
+PASS 房间地面按分区染色
+PASS 主循环更新氛围
+PASS 警报灯光切换同步氛围
+PASS 医院白天基调（非深夜都市）
+
+==== 画面管线检查全部通过 ====
+
+========== check-controls.mjs ==========
+PASS J/K/空格 在 keydown 立即响应（不等下一帧）
+PASS 按住 J 连击逻辑保留
+PASS 玩家状态包含攻击缓冲与闪避字段
+PASS 闪避/喷射/硬直中按下攻击进入缓冲
+PASS 第三击收招中按下攻击进入缓冲
+PASS 缓冲到期自动接上攻击
+PASS 定义闪避参数（时长/冷却/耗体力/速度）
+PASS tryDodge：按移动方向或后退、耗体力、短暂无敌、冷却
+PASS 闪避位移走墙体拦截
+PASS 闪避时普通移动/动画不覆盖
+PASS 闪避起手不可取消攻击前摇
+PASS 闪避成功奖励怒气并有提示
+PASS 闪避音效独立
+PASS 重开清零闪避与缓冲状态
+PASS 触屏新增闪避按钮
+PASS 触屏闪避按钮绑定 tryDodge
+PASS 触屏闪避按钮就绪/冷却态反馈
+PASS 触屏按钮有按下缩放滤波反馈
+PASS 开始界面说明包含空格闪避
+PASS 武器命中显示灼烧/眩晕/减速提示
+PASS 手术刀穿透显示破防提示
+PASS 低画质档跳过后期直接渲染
+PASS 低画质档跳过环境反射
+PASS 冒烟测试固定低画质并放宽截图超时
+PASS 冒烟测试覆盖空格闪避
+PASS check-all 纳入本检查
+
+==== 操作手感检查全部通过 ====
+
+========== check-smoke.mjs ==========
+PASS dev server 启动  http://127.0.0.1:5319/
+PASS 浏览器启动（系统 Chrome）  C:/Program Files/Google/Chrome/Application/chrome.exe
+PASS 页面打开
+PASS 标题页显示游戏名  值班日记
+PASS “开始实习”按钮可见
+PASS 进入前 overlay 可见  flex
+PASS 点开始后进游戏（overlay 隐藏 + playing/对话）
+PASS 可操作状态 body.playing
+PASS 按 WASD 移动后画面变化  len 398567->393252
+PASS 按 J 攻击三下画面变化  len 380053->377324
+PASS 按空格闪避画面变化  len 376777->350607
+PASS 无页面错误（pageerror）
+PASS 控制台无 error
+PASS 坏响应 <=2（忽略 favicon）
+
+==== 冒烟全部通过 ====
+
+========== check-b1.mjs ==========
+PASS 存在至少两种挑战目标
+PASS 挑战定义合法
+PASS 初始未激活
+PASS 启动挑战
+PASS 进行中不可重复启动
+PASS 按队列刷出全部敌人  family,drunk,scammer,family,drunk,chief
+PASS 超时判负
+PASS 全部击退判胜
+PASS 轮换到第二种挑战
+PASS HUD 文本含进度
+PASS 空存储返回空记录
+PASS 记录保留最高分与最高连击
+PASS 清场次数累加并刷新最佳分
+PASS 写入存档
+PASS 读回一致
+PASS 格式化显示
+PASS 坏数据回退空记录
+PASS 清除后存储删除
+PASS 无存储时不报错
+PASS 号贩子敌人定义含闪避特性
+PASS 号贩子事件已注册
+PASS 号贩子事件有文案
+PASS 值班咖啡物品定义
+PASS 接线：按 C 触发挑战
+PASS 接线：挑战刷新在循环内
+PASS 接线：击杀计数
+PASS 接线：挑战 HUD 显示
+PASS 接线：号贩子刷怪名称
+PASS 接线：号贩子受击后撤
+PASS 接线：咖啡刷到场景
+PASS 接线：咖啡效果分支
+PASS 接线：咖啡提神加速
+PASS 接线：结算写入存档
+PASS 接线：挑战胜利写入存档
+PASS 接线：开始界面清除存档
+PASS 接线：开始界面纪录位
+PASS 接线：测试辅助仅 ?test=1 启用
+PASS dev server 启动  http://127.0.0.1:5321/
+PASS 开始界面显示本地最佳记录  最佳记录：得分 1234 · 最高连击 ×9 · 清场 3 次
+PASS 清除按钮清空记录  最佳记录：暂无
+PASS 进入自由活动
+PASS 触发号贩子事件
+PASS 号贩子事件进入第二阶段  stage=1
+PASS 升级结局刷出号贩子与家属  scammer=2 family=1 enemies=3
+PASS 场上存在可攻击的号贩子  enemy_1 hp=65
+PASS 真实 J 键攻击击杀号贩子  score 0->150 enemies=enemy_1:scammer:hp43,enemy_2:scammer:dead,enemy_3:family:hp68
+PASS 场景中刷出值班咖啡  x=4.20 z=6.00
+PASS 按 G 拾取值班咖啡
+PASS 按 Q 使用咖啡恢复体力  stamina 31 -> 93
+PASS 使用咖啡获得提神状态  energyT=8.0
+PASS 按 C 触发限时清场
+PASS 挑战 HUD 显示目标  限时清场 · 0/6
+PASS 挑战刷出全部 6 名敌人  spawned=6 alive=8 before=2
+PASS 真实按键完成清场胜利  result=win killed=6
+PASS 胜利后分数与怒气增加  score 150->1850 rage 32->100
+PASS 胜利后写入 localStorage 最佳记录  {"bestScore":1850,"bestCombo":0,"runs":0,"wins":0,"challenges":1,"lastTitle":""}
+PASS 胜利后 HUD 退出挑战显示  自由活动
+PASS 全程无页面错误 / 控制台错误 / 坏响应
+
+==== B1 全部通过 ====
+
+========== check-vehicle-props.mjs ==========
+PASS 护理小推车 抓住后移速更快  rideSpeed=1.32
+PASS 护理小推车 抓住后撞击更强  ramDamage=26 ramKnock=4.2
+PASS 理疗仪 抓住后移速更快  rideSpeed=1.16
+PASS 理疗仪 抓住后撞击更强  ramDamage=38 ramKnock=5.4
+PASS 理疗仪撞人比小推车更猛但提速更少
+PASS 初始未抓住设备
+PASS 可以抓住设备
+PASS 抓住另一台会切换绑定
+PASS 抓住后设备贴到玩家身前  cart=(0.00,-1.11)
+PASS 玩家移动时设备绑定跟随  cart=(0.00,1.89)
+PASS 玩家转向时设备绕到身前  cart=(1.89,1.00)
+PASS 松手返回设备并解除绑定
+PASS 松手后设备不再跟随玩家
+PASS 抓住设备移动可触发撞击事件  speed=8.0 strength=1.00
+PASS 重开复位清除抓住状态
+PASS 接线：移动速度接入 rideSpeed
+PASS 接线：拳击接入抓住设备范围/伤害加成
+PASS 接线：抓住的设备不被拳风推走
+PASS 接线：设备撞敌人接入 ramDamage/ramKnock
+PASS 接线：设备撞 NPC 抓住时撞飞
+PASS 接线：F/交互键抓住与松开
+PASS 接线：触屏情境键抓住模式
+PASS 接线：界面提示抓住/松开
+PASS 接线：装备栏显示推行状态
+PASS 接线：拿着设备时拾取提示先松开
+PASS 接线：测试辅助含设备与刷怪
+PASS 进入自由活动并读取设备  props=7
+PASS 场景中有护理小推车  cart_1
+PASS 按 F 抓住小推车并绑定  hint=
+PASS 推行时玩家与推车一起前进  player dz=1.24 cart dz=1.23
+PASS 移动中仍与人物绑定跟随  dist=0.89
+PASS 界面显示推行状态与移速加成  🛒 正在推 护理小推车 · 移速 +32% · 情境键 松
+PASS 抓住推车冲撞造成强化伤害  hp 90->57
+PASS 冲撞后仍保持抓住
+PASS 抓住工程设备时 J 攻击伤害更高  hp 90->57
+PASS 再按 F 松开设备
+PASS 松开后设备不再跟随玩家  dist=3.16 slid=1.44
+PASS 全程无页面错误 / 控制台错误
+
+==== 推车/理疗仪车玩法检查通过 ====
+
+========== check-loadout.mjs ==========
+PASS 随身栏有 9 个槽位  med_bottle_blue,med_box_white,med_syringe,med_syringe_giant,med_scalpel,med_forceps,med_moxa,med_pill,tool_coffee
+PASS 随身栏物品都存在且可携带
+PASS 大件不可随身携带
+PASS 所有物品都有 carryable 标记
+PASS 超大针筒在携带栏且为夸张大件
+PASS 次数：技能看 charges、回复看 carryUses
+PASS 次数用完后自动补满时间
+PASS 数字键选槽：同一槽再按收起
+PASS 循环切换会跳过充装中的槽位
+PASS 全部充装中返回 -1
+PASS 接线：随身栏初始化与手持
+PASS 接线：数字键选择随身武器
+PASS 接线：Tab / R / 滚轮循环切换
+PASS 接线：触屏/点击装备栏切换
+PASS 接线：随身武器用完自动充装不掉地上
+PASS 接线：消耗品使用扣次数
+PASS 接线：X 收回随身武器
+PASS 接线：拾取场景物品前先收起随身武器
+PASS 接线：充装计时接入主循环
+PASS 接线：重开重置随身栏
+PASS 接线：装备栏 HUD 显示槽位/次数/切换提示
+PASS 接线：超大针筒造型与武器特效
+PASS 接线：开始界面操作说明
+PASS 进入自由活动并读取随身栏  loadout=9
+PASS 初始空手且未选槽
+PASS 随身栏为可携带小件，不含大件
+PASS 按 4 选中超大针筒并拿在手里  {"id":"med_syringe_giant","carried":true,"shape":"giant_syringe","visible":true,"inHand":true}
+PASS 装备栏显示当前武器与槽位  🎒 [4] 超大针筒 ●●● · 近战 36 · 点这里切换 / 情境键使用
+PASS 按 3 手动切换到针管
+PASS Tab 循环切换到下一件随身武器  equipped=med_syringe_giant slot=3
+PASS Tab 继续切换到手术刀  equipped=med_scalpel slot=4
+PASS 按 0 收起为空手
+PASS 随身药丸按 Q 回血并扣次数  hp=72 charges 2->1
+PASS 场景里有需拾取的大件灭火器  x=4.38 z=16.00
+PASS 按 G 拾取大件灭火器（占用双手）
+PASS 灭火器按 X 丢回场景等待再次拾取
+PASS 空手后再次按 4 拿回超大针筒
+PASS 全程无页面错误 / 控制台错误
+
+==== 随身武器检查通过 ====
+
+========== check-music.mjs ==========
+PASS 音乐状态全集
+PASS 每个状态都有参数
+PASS Boss 节拍比平静更快
+PASS 静音优先于一切
+PASS 菜单用 menu
+PASS 非 playing 回到 calm
+PASS Boss 优先于普通敌人
+PASS 挑战/有敌/刚命中 -> combat
+PASS 警报 -> alert
+PASS 无事 -> calm
+PASS 强度映射
+PASS 分区底噪齐全且未知区兜底
+PASS 急诊区底噪比药房响
+PASS 接线：导演按玩法切音乐+分区底噪
+PASS 接线：导演接入主循环
+PASS 接线：空间声：声像+距离衰减
+PASS 接线：命中/击杀记录最近命中时间
+PASS 接线：静音持久化 + M 键
+PASS 接线：暂停停乐
+PASS 接线：触屏清场按钮接线
+PASS 接线：HTML 控件/说明
+PASS 接线：触屏常显清场按钮
+PASS 接线：后处理音乐 uniform
+PASS 接线：测试快照带音乐状态
+PASS 进入自由活动后音乐节点就绪且为 calm  {"state":"calm","muted":false,"hasCtx":true,"hasMusic":true,"hasAmbient":true,"beatStep":0,"directorCalls":2}
+PASS 按 C 开挑战后音乐进 combat  music=combat beat=1
+PASS combat 时节拍在推进  beat 0 -> 5
+PASS 按 M 静音且音乐状态 off
+PASS 静音按钮显示已静音  🔇 静音
+PASS 再按 M 恢复声音
+PASS Boss 在场时音乐进 boss  state=boss
+PASS 全程无页面错误 / 控制台错误
+
+==== 声音与音乐检查通过 ====
+
+========== check-settings.mjs ==========
+PASS 默认设置
+PASS 画质选项齐全
+PASS 触屏三档
+PASS 无存储回默认
+PASS 保存读回
+PASS 坏 JSON 回默认
+PASS 坏值被清洗
+PASS resolveQuality 自动用探测档
+PASS resolveQuality 手动档直用
+PASS touchScaleVar
+PASS 接线：分级降级函数
+PASS 接线：切后台不误降
+PASS 接线：画质设置接入渲染档
+PASS 接线：设置界面渲染
+PASS 接线：触屏缩放应用
+PASS 接线：暂停按钮接线
+PASS 接线：暂停按钮文案切换
+PASS 接线：HTML 设置行与暂停按钮
+PASS 接线：CSS 触屏缩放与小屏规则
+PASS 接线：测试快照带 perf/settings
+PASS 开始界面默认设置 auto/1  {"quality":"auto","touchScale":1,"appliedQuality":"medium","tier":"low"}
+PASS 点画质低写入本地存储  {"quality":"low","touchScale":1}
+PASS 设置状态跟随
+PASS 大按钮档 CSS 变量=1.15  1.15
+PASS 触屏档状态跟随
+PASS 矮屏下记录行在视口内  {"top":295,"bottom":346,"vh":400}
+PASS 进入自由活动
+PASS 触屏暂停按钮可见
+PASS 点暂停按钮进 paused
+PASS 再点回到 playing
+PASS 降级 1 级像素比<=1  {"level":1,"degraded":true,"fps":0,"pixelRatio":0.55}
+PASS 降级 2 级像素比=0.75  {"level":2,"degraded":true,"fps":0,"pixelRatio":0.75}
+PASS 全程无页面错误 / 控制台错误
+
+==== 设置与触屏打磨检查通过 ====
+
+========== check-c3.mjs ==========
+PASS 三种处理方式定义齐全
+PASS 分数梯度 安抚>递咖啡>离开
+PASS 三项都可用（体力足+有咖啡）  pacify,offer_drink,leave
+PASS 体力不足锁安抚并说明  体力不足（需 15）
+PASS 无咖啡锁递咖啡并说明  没有可用的值班咖啡
+PASS 离开永远可用
+PASS 锁定时处理失败且事件仍活跃
+PASS 离开成功 departed
+PASS 离开后冷却减半（26→13）  cd=13
+PASS 离开记入 left 统计与日志
+PASS 递咖啡和平化解 +35
+PASS 安抚和平化解 +50
+PASS 氛围事件无处理选项
+PASS 氛围事件处理被拒
+PASS 未知处理方式被拒
+PASS 旧 pacifyEvent 入口兼容
+PASS 高警戒时 hand_cart 锁定并说明原因  警戒过高（需 ≤55%）
+PASS 低警戒时 hand_cart 可选
+PASS choiceLockReason 无 requires 返回空
+PASS 后果预览含关系与警戒  关系 +18 · 警戒 -12
+PASS 后果预览含区域状态
+PASS 空后果预览为空串
+PASS choicePreview 取 effects
+PASS 短事件可触发
+PASS 选道歉结算关系上升  rel=0.18
+PASS 接线：F 打开处理菜单
+PASS 接线：处理菜单函数齐全
+PASS 接线：安抚菜单项成本文案
+PASS 接线：递咖啡消耗随身咖啡
+PASS 接线：onEnd 按 handling 给分
+PASS 接线：onEnd 离开分支
+PASS 接线：短事件锁定渲染
+PASS 接线：短事件后果进记忆
+PASS 接线：横幅带后果摘要
+PASS 接线：快照带事件/短事件/NPC
+PASS 接线：CSS 锁定按钮样式
+PASS 接线：旧安抚横幅已替换
+PASS dev server 启动  http://127.0.0.1:5334/
+PASS 进入自由活动
+PASS 触发家属争执  x=-1.2 z=-19.3
+PASS 按 F 打开处理菜单  {"open":true,"defId":"familyArgument"}
+PASS 菜单含三种处理  1上前安抚 · 体力-15 · +50 分2递上值班咖啡 · 消耗 1 次 · +35 分3暂时离开 · 无奖励 · 事件冷却减半
+PASS 选安抚：和平结局+50分+体力-15  score 0->50 stamina 100->86 log={"defId":"familyArgument","result":"peaceful","handling":"pacify"}
+PASS 安抚后附近 NPC 记 assist  李大爷: 王阿姨: 实习生小周:assist 探视家属: 护工老陈: 实习学生: 保卫科·刘队:
+PASS 触发醉酒闯入
+PASS 选递咖啡：和平+35且咖啡-1  score 50->85 coffee 1->0 log={"defId":"drunkIntrusion","result":"peaceful","handling":"offer_drink"}
+PASS 触发号贩子揽客
+PASS 选离开：departed 无奖励不刷怪  score 85->85 enemies 0->0 log={"defId":"touting","result":"departed","handling":"leave"}
+PASS 离开后事件不再活跃
+PASS 触发短事件 cart_knock 打开选择  {"alert":0.6,"relation":0,"flags":[],"resolved":0,"history":[],"active":"cart_knock"}
+PASS 高警戒时「先把推车推到墙边」锁定并说明  1立刻道歉，把车扶稳2说对方自己挡了路3先把推车推到墙边再解释（警戒过高（需 ≤55%））
+PASS 选道歉：短事件结算且关系上升  rel 0.00->0.18 history=cart_knock:apologize
+PASS 短事件选择进 NPC 记忆
+PASS 全程无页面/控制台错误
+
+==== 事件多处理方式与短事件后果检查通过 ====
+
+========== check-d1.mjs ==========
+PASS 四种班次定义
+PASS 班次解锁门槛递增
+PASS wins=0 普通班
+PASS wins=1 号贩子日
+PASS wins=2 忙碌夜班
+PASS wins=3+ 考核班
+PASS 坏 wins 回普通班
+PASS wins=0 下一班为号贩子日 need=1
+PASS wins=3 已无下一班
+PASS 忙碌夜班事件更快间隔<1
+PASS 考核班有重点扣分
+PASS 号贩子日 touting 权重更高
+PASS 普通班事件均匀权重
+PASS pickWeightedId 空表返回 null
+PASS 加权抽选 rng 低选首项
+PASS 加权抽选 rng 高选尾项
+PASS 重点种子确定性（同种子同任务）
+PASS 重点任务排除开场签到
+PASS 重点任务在任务表中
+PASS 空池重点为 null
+PASS 称号：ACE（胜+高分高连击）
+PASS 称号：清场能手（胜+挑战）
+PASS 称号：安抚高手（安抚≥2）
+PASS 称号：搅局者（红十字>5）
+PASS 称号：考核班优等生
+PASS 称号：靠谱护士（胜+任务≥6）
+PASS 称号：称职实习生（胜）
+PASS 称号：半程值班生
+PASS 称号：新手护士（兜底）
+PASS 称号优先级 ACE 高于清场
+PASS 重点完成 +150  重点任务「vitals」已完成 +150
+PASS 考核班重点未完成扣分
+PASS 普通班重点未完成不扣分
+PASS 无重点任务 outcome 为空
+PASS runSummary 坏输入清洗
+PASS 第三种挑战存在
+PASS 大清查池以号贩子为主  scammer,scammer,family,scammer,scammer
+PASS 号贩子日大清查池更多号贩子  scammer,scammer,scammer,family,scammer,scammer
+PASS 普通池不变（返回副本）
+PASS recordRun 存称号
+PASS 称号写入读回
+PASS 坏称号清洗为空串
+PASS 旧存档无称号字段读回空串
+PASS 接线：shift 模块接入
+PASS 接线：开始界面 shiftInfo 行
+PASS 接线：shiftInfo 文案含下一班
+PASS 接线：重置时定班次与重点
+PASS 接线：完成任务记重点
+PASS 接线：开始横幅带班次重点
+PASS 接线：HUD 重点标记
+PASS 接线：挑战用班次池
+PASS 接线：事件按班次间隔与抽选
+PASS 接线：结算重点与称号
+PASS 接线：结算显示称号行
+PASS 接线：快照带 shiftRun
+PASS 接线：测试辅助 setRecordWins
+PASS dev server 启动  http://127.0.0.1:5335/
+PASS 开始界面显示号贩子日与解锁提示  本班：号贩子日 · 号贩子扎堆，最近走廊里全是拉客的。 · 再胜 1 局解锁「忙碌夜班」
+PASS 进自由活动班次为 touting_day  {"shiftId":"touting_day","focusTaskId":"vitals","focusDone":false,"completed":[],"lastTitle":null}
+PASS 本局重点任务已定且非签到  vitals
+PASS 轮换出现号贩子大清查且刷号贩子  saw=true scammers=5/6 seen=swiftClear,toughCrowd,toutingSweep
+PASS 测试辅助切回普通班
+PASS 结算页显示本局称号与本班   任务结束 实习护士的一天 · 平安交班 最终得分0 最佳记录1500 / 连击 ×7 / 清场 2 最高连击× 0 完成护理任务0 / 9 本班普通班 · 重点「晨间护理 · 测生命体征」未完成 本局称号清场能手 累计救治红十字✚ 0 再实习一天 
+PASS 称号写入本地记录  清场能手
+PASS 全程无页面/控制台错误
+
+==== 重玩内容检查通过 ====
+
+========== check-e1.mjs ==========
+PASS 号贩子步态调用基础步态且步幅更小  [{"upper":{"rotation":{"x":0.0288,"z":0.015964285625813052}},"root":{"position":{"y":0.002823537330303913}},"baseY":0,"armR":{"rotation":{"x":0}},"armL":{"rotation":{"x":0}},"elbowR":{"rotation":{"x":0}},"elbowL":{"rotation":{"x":0}}},1.4,0.72,0.55]
+PASS 号贩子步态身体前倾（多次调用后）  0.14787448861733662
+PASS 号贩子步态有左右晃  0.0819691171200765
+PASS 号贩子步态与家属不同
+PASS 号贩子受击姿态与家属不同
+PASS 号贩子受击低身后仰  -0.010000000000000002
+PASS 号贩子数据仍为高速薄血
+PASS 接线：spawnEnemy 用 scammer 专属 role
+PASS 接线：不再用深色压暗冒充号贩子
+PASS 接线：专属配色（橙红夹克+绿裤）
+PASS 接线：鸭舌帽发型分支
+PASS 接线：小喇叭道具
+PASS 接线：攻击预警含 scammer
+PASS 接线：班次血量倍率注入
+PASS 接线：快照含 role/maxHp
+PASS 接线：号贩子攻击动作分支
+PASS 接线：号贩子击退更远
+PASS dev server 启动  http://127.0.0.1:5336/
+PASS 普通班号贩子 role 专属  scammer
+PASS 普通班号贩子满血 65  65/65
+PASS 忙碌夜班号贩子血量×1.25  81
+PASS 忙碌夜班家属血量同步×1.25  113
+PASS 截图已生成  /tmp/e1-check.jpg
+PASS 全程无页面/控制台错误
+
+==== 对手差异化检查通过 ====
+
+========== check-e2.mjs ==========
+PASS 三种设备类型齐全
+PASS 屏风标 isScreen
+PASS 屏风比小车重、比理疗仪轻
+PASS 屏风撞击弱于理疗仪
+PASS 屏风生成参数
+PASS 掩体判定：近处命中
+PASS 掩体判定：远处为 null
+PASS 屏风可抓住
+PASS 屏风可松开
+PASS 未知设备类型仍抛错
+PASS 小车掩体判定不误判（非屏风）
+PASS 接线：界面标记含屏风
+PASS 接线：屏风 mesh 构建
+PASS 接线：生成点含屏风
+PASS 接线：mesh 选择含 screen
+PASS 接线：快照带 screenCover
+PASS dev server 启动  http://127.0.0.1:5337/
+PASS 场景中生成隔离屏风  -30,40
+PASS 快照含 screenCover 字段
+PASS 按 F 抓住屏风  true
+PASS 推行时屏风跟随移动  moved=2.53 grabbed=true
+PASS 按 F 松开屏风
+PASS 屏风掩体判定在快照中命中  {"propId":"screen_4","dist":1.1499999999999986}
+PASS 截图已生成
+PASS 全程无页面/控制台错误
+
+==== 房间交互检查通过 ====
+
+========== check-e3.mjs ==========
+PASS 四类步态姿态互不相同  0,0,0,0 | -0.013,-0.059,0,0.023 | -0.023,0.009,0,0 | 0.032,0.006,0,0.016
+PASS 四类受击姿态互不相同  -0.179,0,-0.596,0 | -0.136,0.185,-0.368,0 | -0.118,0,-0.477,0 | -0.091,0,-0.328,0
+PASS drunk 步态有专属步幅参数  [1.08,0.82]
+PASS 敌人数据齐全
+PASS 接线：family 探视蓝灰外套 0x708090
+PASS 接线：drunk 旧绿夹克 0x5c8a4e
+PASS 接线：chief 白大褂 0xf2f2ec
+PASS 接线：family 袖管 0x708090
+PASS 接线：drunk 专属裤色
+PASS 接线：family 专属裤色
+PASS 接线：faceOpt worry 仅 family
+PASS 接线：faceOpt underEye family/drunk
+PASS 接线：忧虑眉代码
+PASS 接线：drunk 大背头 slick 发型
+PASS 接线：family 陪护证
+PASS 接线：drunk 解酒茶杯
+PASS 接线：drunk 酒瓶回归
+PASS 接线：chief 保温杯回归
+PASS 接线：boss 文件夹回归
+PASS 接线：boss 大肚+金表链回归
+PASS dev server 启动  http://127.0.0.1:5338/
+PASS family 刷怪 role 正确且满血  family 90/90
+PASS drunk 刷怪 role 正确且满血  drunk 70/70
+PASS chief 刷怪 role 正确且满血  chief 260/260
+PASS boss 刷怪 role 正确且满血  boss 620/620
+PASS 截图已生成  /tmp/e3-check.jpg
+PASS 全程无页面/控制台错误
+
+==== 外观统一检查通过 ====
+
+========== check-e4.mjs ==========
+PASS Grade：Lift uniform
+PASS Grade：Highlight rolloff uniform
+PASS Grade：Soft uniform
+PASS Grade：抬黑位公式
+PASS Grade：高光 rolloff
+PASS Grade：柔化混入
+PASS MAT_TIERS：glossy
+PASS MAT_TIERS：metal
+PASS MAT_TIERS：matte
+PASS MAT_TIERS：skin
+PASS MAT_TIERS：plastic
+PASS MAT_TIERS 定义在 main
+PASS M() 支持 tier 且删除
+PASS fillLights 三盏定义
+PASS 低档跳过补光
+PASS A1 GTAO 回归
+PASS A1 Bloom 回归
+PASS A1 degrade 回归
+PASS E3 family 外套回归
+PASS E3 slick 回归
+PASS dev server 启动  http://127.0.0.1:5339/
+PASS 快照含 grade 字段  null
+PASS 快照含 fillLights 字段  0
+PASS low 档 grade 为 null 或 lift>0  null
+PASS 截图已生成  /tmp/e4-check.jpg
+PASS 全程无页面/控制台错误
+
+==== 画面升级检查通过 ====
+
+========== check-e5.mjs ==========
+PASS skin tier 已迁移 >=8 处  skin=9
+PASS metal tier 已迁移 >=15 处  metal=29
+PASS matte tier 已迁移 >=4 处  matte=16
+PASS glossy tier 至少地面 1 处  glossy=3
+PASS plastic tier 至少 1 处  plastic=6
+PASS 计数器 MAT_TIER_COUNT 存在
+PASS M() 记录计数
+PASS 快照暴露 matTiers
+PASS floorMat 走 glossy
+PASS wallMat 走 matte
+PASS scrub 走 matte
+PASS MAT_TIERS 表仍在（E4 回归）
+PASS E4 Grade 回归
+PASS dev server 启动  http://127.0.0.1:5340/
+PASS 快照含 matTiers  {"glossy":44,"metal":123,"matte":170,"skin":60,"plastic":39}
+PASS 运行时 skin 计数 >0  60
+PASS 运行时 matte 计数 >0  170
+PASS 运行时 metal 计数 >0  123
+PASS 截图已生成  /tmp/e5-check.jpg
+PASS 全程无页面/控制台错误
+
+==== 材质迁移检查通过 ====
+
+========== check-e6.mjs ==========
+PASS skin tier >=8  skin=9
+PASS metal tier >=22  metal=29
+PASS matte tier >=8  matte=16
+PASS glossy tier >=2  glossy=3
+PASS plastic tier >=4  plastic=6
+PASS 计数器 MAT_TIER_COUNT 存在
+PASS M() 记录计数
+PASS 快照暴露 matTiers
+PASS floorMat 走 glossy
+PASS wallMat 走 matte
+PASS scrub 走 matte
+PASS 木纹 addBench 走 matte
+PASS 玻璃 vial 走 glossy
+PASS 窗帘织物 matte
+PASS 候诊椅已改为可推设备（E7）
+PASS 垃圾桶函数存在
+PASS 湿滑提示函数存在
+PASS E6 候诊椅位置保留（E7 生成）
+PASS E6 垃圾桶不在墙外
+PASS E6 湿滑提示避开 NPC 路线
+PASS E6 候诊椅不再用静态碰撞体
+PASS E6 垃圾桶有碰撞体
+PASS E6 湿滑提示有碰撞体
+PASS MAT_TIERS 表仍在
+PASS E4 Grade 回归
+PASS dev server 启动  http://127.0.0.1:5341/
+PASS 快照含 matTiers  {"glossy":44,"metal":123,"matte":170,"skin":60,"plastic":39}
+PASS 运行时 skin 计数 >0  60
+PASS 运行时 matte 计数 >0  170
+PASS 运行时 metal 计数 >0  123
+PASS 运行时 glossy 计数 >0  44
+PASS 运行时 plastic 计数 >0  39
+PASS 截图已生成  /tmp/e6-check.jpg
+PASS 全程无页面/控制台错误
+
+==== E6 检查通过 ====
+
+========== check-e7.mjs ==========
+PASS chair 类型存在
+PASS 旧设备类型不回归
+PASS 候诊椅比小推车轻  mass=8
+PASS 候诊椅撞伤低于屏风  ram=14
+PASS 候诊椅松手停得快（摩擦高于推车）  friction=3.6
+PASS 候诊椅抓住后有移速加成  rideSpeed=1.25
+PASS 候诊椅生成参数正确
+PASS 候诊椅可抓住
+PASS 候诊椅可松开
+PASS 复位回出生点并清空抓取
+PASS 未知设备类型仍抛错
+PASS 朝墙推被边界拦住  x=4.09
+PASS 推墙触发 blocked 事件
+PASS 停住后速度归零
+PASS 候诊椅推行可撞到 NPC  speed=8.0
+PASS 接线：界面标记含候诊椅
+PASS 接线：候诊椅 mesh 构建
+PASS 接线：生成点 1
+PASS 接线：生成点 2
+PASS 接线：生成点 3
+PASS 接线：生成传 yaw
+PASS 接线：mesh 选择含 chair
+PASS 接线：旧静态椅子函数已移除
+PASS 接线：椅子不再用静态碰撞体
+PASS 接线：垃圾桶碰撞体保留
+PASS 接线：湿滑牌碰撞体保留
+PASS 接线：重开复位设备
+PASS dev server 启动  http://127.0.0.1:5342/
+PASS 进入自由活动
+PASS 场景中有 3 把可推候诊椅  count=3
+PASS 候诊椅出生点与 E6 安全位置一致  (3.75,-23.60) (3.75,-22.40) (-3.75,16.50)
+PASS 找到主走廊候诊椅  chair_5
+PASS 按 F 抓住候诊椅  true
+PASS 推行时候诊椅跟随移动 >=0.6m  moved=2.04
+PASS 推行后椅子仍在走廊可行走范围内  (2.80,-24.89)
+PASS 截图已生成  /tmp/e7-check.jpg
+PASS 按 F 松开候诊椅
+PASS 松开后椅子留在原地  drift=0.00
+PASS 再次抓住候诊椅（推墙测试）
+PASS 朝墙推椅子被边界拦住不穿墙  x=4.13 playerX=3.38
+PASS 推墙后椅子仍在走廊内  (4.13,-24.89)
+PASS 抓住候诊椅冲撞敌人造成伤害  hp 90->72
+PASS 重开后 3 把椅子回到出生点  (3.75,-23.60) (3.75,-22.40) (-3.75,16.50)
+PASS 重开后无抓取状态
+PASS 全程无页面/控制台错误
+
+==== E7 检查通过 ====
+
+########## 全部检查通过 ##########

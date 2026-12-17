@@ -1,0 +1,28 @@
+TASK_BEGIN sign_in {"pos":{"hp":100,"stamina":100,"energyT":0,"rage":0,"state":"normal","x":0,"z":-2,"yaw":3.141592653589793,"equipped":null},"fps":0}
+INTERACT_TARGET sign_in {"ok":true,"d":1.9162724232217083,"pos":{"hp":100,"stamina":74.60000000000015,"energyT":0,"rage":0,"state":"normal","x":-1.65,"z":0.6400000000000005,"yaw":-1.4756698201984055,"equipped":null}}
+INTERACT_DONE sign_in {"completed":["sign_in"],"state":"playing"}
+TASK_BEGIN vitals {"pos":{"hp":100,"stamina":100,"energyT":0,"rage":0,"state":"normal","x":-1.65,"z":0.6400000000000005,"yaw":-1.4756698201984055,"equipped":null},"fps":20}
+INTERACT_TARGET vitals {"ok":true,"d":0.8492990544874959,"pos":{"hp":100,"stamina":0.6000000000000001,"energyT":0,"rage":0,"state":"normal","x":9.040259999960664,"z":25.876419999921275,"yaw":1.570796322268687,"equipped":null}}
+INTERACT_DONE vitals {"completed":["sign_in","vitals"],"state":"choice"}
+BRANCH_CHOICE ["sign_in","vitals"]
+TASK_BEGIN family_argument {"pos":{"hp":100,"stamina":36.14880000004172,"energyT":0,"rage":0,"state":"normal","x":9.040259999960664,"z":25.876419999921275,"yaw":1.570796322268687,"equipped":null},"fps":20}
+FIGHT_END family_argument {"state":"playing","completed":["sign_in","vitals","family_argument"],"hp":100,"live":0}
+TASK_BEGIN pharmacy {"pos":{"hp":100,"stamina":31.699999999999942,"energyT":0,"rage":72,"state":"normal","x":0.4390626537320076,"z":15.507274384102214,"yaw":-3.141592653589793,"equipped":"med_syringe_giant"},"fps":20}
+INTERACT_TARGET pharmacy {"ok":true,"d":0.9645458589270545,"pos":{"hp":100,"stamina":0.6000000000000001,"energyT":0,"rage":72,"state":"normal","x":-19.89593734626798,"z":-7.642725615897786,"yaw":-1.5707963267948966,"equipped":"med_syringe_giant"}}
+INTERACT_DONE pharmacy {"completed":["sign_in","vitals","family_argument","pharmacy"],"state":"playing"}
+TASK_BEGIN wound_care {"pos":{"hp":100,"stamina":60.8000000000001,"energyT":0,"rage":72,"state":"normal","x":-19.89593734626798,"z":-7.642725615897786,"yaw":-1.5707963267948966,"equipped":"med_syringe_giant"},"fps":20}
+INTERACT_TARGET wound_care {"ok":true,"d":0.6290410538940394,"pos":{"hp":100,"stamina":1.3000000000000003,"energyT":0,"rage":72,"state":"normal","x":-8.815937346267997,"z":-26.127725615897752,"yaw":4.712388967826811,"equipped":"med_syringe_giant"}}
+INTERACT_DONE wound_care {"completed":["sign_in","vitals","family_argument","pharmacy","wound_care"],"state":"playing"}
+TASK_BEGIN drunk_intrusion {"pos":{"hp":100,"stamina":59.40000000000009,"energyT":0,"rage":72,"state":"normal","x":-8.815937346267997,"z":-26.127725615897752,"yaw":4.712388967826811,"equipped":"med_syringe_giant"},"fps":20}
+FIGHT_END drunk_intrusion {"state":"playing","completed":["sign_in","vitals","family_argument","pharmacy","wound_care","drunk_intrusion"],"hp":100,"live":0}
+TASK_BEGIN doctor_orders {"pos":{"hp":100,"stamina":28.299999999999983,"energyT":0,"rage":32,"state":"normal","x":3.793788677355926,"z":-8.124815410959355,"yaw":-3.141592653589793,"equipped":null},"fps":20}
+INTERACT_TARGET doctor_orders {"ok":true,"d":1.2922532465855014,"pos":{"hp":100,"stamina":3.2999999999999705,"energyT":0,"rage":32,"state":"normal","x":11.713788677355927,"z":-8.124815410959355,"yaw":-4.71238897994255,"equipped":null}}
+INTERACT_DONE doctor_orders {"completed":["sign_in","vitals","family_argument","pharmacy","wound_care","drunk_intrusion","doctor_orders"],"state":"playing"}
+TASK_BEGIN nursing_record {"pos":{"hp":100,"stamina":57.200000000000045,"energyT":0,"rage":32,"state":"normal","x":11.713788677355927,"z":-8.124815410959355,"yaw":-4.71238897994255,"equipped":null},"fps":20}
+INTERACT_TARGET nursing_record {"ok":true,"d":1.9202552268072757,"pos":{"hp":100,"stamina":0.30000000000000004,"energyT":0,"rage":32,"state":"normal","x":-1.9012113226440743,"z":0.42518458904064665,"yaw":-1.4862844322932394,"equipped":null}}
+INTERACT_DONE nursing_record {"completed":["sign_in","vitals","family_argument","pharmacy","wound_care","drunk_intrusion","doctor_orders","nursing_record"],"state":"playing"}
+TASK_BEGIN final_incident {"pos":{"hp":100,"stamina":60.50000000000009,"energyT":0,"rage":32,"state":"normal","x":-1.9012113226440743,"z":0.42518458904064665,"yaw":-1.4862844322932394,"equipped":null},"fps":20}
+FIGHT_END final_incident {"state":"defeat","completed":["sign_in","vitals","family_argument","pharmacy","wound_care","drunk_intrusion","doctor_orders","nursing_record"],"hp":0,"live":4}
+PLAYTHROUGH_FAILED Error: fight timeout final_incident
+    at fight (file:///F:/%E6%9A%B4%E6%89%93%E5%8C%BB%E9%99%A2/[eval1]:12:1035)
+    at async file:///F:/%E6%9A%B4%E6%89%93%E5%8C%BB%E9%99%A2/[eval1]:13:711

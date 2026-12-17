@@ -1,0 +1,4 @@
+START {"state":"playing","title":"1/9 · 接班签到","pos":{"hp":100,"stamina":100,"energyT":0,"rage":0,"state":"normal","x":0,"z":-2,"yaw":3.141592653589793,"equipped":null}}
+AT {"pos":{"hp":100,"stamina":100,"energyT":0,"rage":0,"state":"normal","x":-2.5799999999999996,"z":1.7590600000128154,"yaw":-0.23744779328210208,"equipped":null},"title":"1/9 · 接班签到","bar":"0%"}
+PROGRESS 0 17.8571% [] playing
+RESULT {"completed":["sign_in"],"state":"story","bar":"97.3357%","errors":[],"ces":[]}

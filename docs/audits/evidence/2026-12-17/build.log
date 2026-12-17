@@ -1,0 +1,15 @@
+
+> hospital-duty-diary@0.1.0 build
+> vite build
+
+vite v5.4.21 building for production...
+transforming...
+✓ 43 modules transformed.
+rendering chunks...
+[plugin vite:singlefile] 
+
+[plugin vite:singlefile] Inlining: index-DJlvLkoe.js
+[plugin vite:singlefile] Inlining: style-CIsyIDz0.css
+computing gzip size...
+dist/index.html  918.67 kB │ gzip: 266.51 kB
+✓ built in 2.45s

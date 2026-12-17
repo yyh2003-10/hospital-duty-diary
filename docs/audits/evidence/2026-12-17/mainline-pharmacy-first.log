@@ -1,0 +1,12 @@
+TASK_BEGIN sign_in {"pos":{"hp":100,"stamina":100,"energyT":0,"rage":0,"state":"normal","x":0,"z":-2,"yaw":3.141592653589793,"equipped":null},"hp":100,"fps":0}
+INTERACT_TARGET sign_in {"ok":true,"d":1.6999999999999995,"pos":{"hp":100,"stamina":75.00000000000014,"energyT":0,"rage":0,"state":"normal","x":-1.98,"z":0.6400000000000005,"yaw":-1.5327456723430353,"equipped":null}}
+INTERACT_DONE sign_in {"completed":["sign_in"],"state":"playing"}
+TASK_BEGIN vitals {"pos":{"hp":100,"stamina":100,"energyT":0,"rage":0,"state":"normal","x":-1.98,"z":0.6400000000000005,"yaw":-1.5327456723430353,"equipped":null},"hp":100,"fps":20}
+INTERACT_TARGET vitals {"ok":true,"d":1.1112825852843962,"pos":{"hp":100,"stamina":0.40000000000000013,"energyT":0,"rage":0,"state":"normal","x":9.309379999980333,"z":25.934999999999953,"yaw":1.5707963260707032,"equipped":null}}
+INTERACT_DONE vitals {"completed":["sign_in","vitals"],"state":"choice"}
+BRANCH_CHOICE ["sign_in","vitals"]
+TASK_BEGIN pharmacy {"pos":{"hp":100,"stamina":35.39999999999999,"energyT":0,"rage":0,"state":"normal","x":9.309379999980333,"z":25.934999999999953,"yaw":1.5707963260707032,"equipped":null},"hp":100,"fps":20}
+INTERACT_TARGET pharmacy {"ok":false,"d":34.45767336289042,"pos":{"hp":100,"stamina":1.3000000000000003,"energyT":0,"rage":0,"state":"normal","x":0.06937999998033068,"z":20.69999999999997,"yaw":-3.1415910599545276,"equipped":null}}
+PLAYTHROUGH_FAILED Error: unreachable pharmacy
+    at interact (file:///F:/%E6%9A%B4%E6%89%93%E5%8C%BB%E9%99%A2/[eval1]:9:222)
+    at async file:///F:/%E6%9A%B4%E6%89%93%E5%8C%BB%E9%99%A2/[eval1]:17:694
