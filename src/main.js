@@ -702,16 +702,18 @@ const QUALITY_PARAM = new URLSearchParams(location.search).get('quality'); // ?q
 const savedSettings = loadSettings((() => { try { return window.localStorage; } catch (e) { return null; } })());
 const APPLIED_QUALITY = QUALITY_PARAM || resolveQuality(savedSettings.quality, null);
 const canvas = document.getElementById('gl');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: !LOW_SPEC });
-renderer.setPixelRatio(LOW_SPEC ? 0.55 : Math.min(window.devicePixelRatio, isTouch ? 1.5 : 2));
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: !LOW_SPEC, powerPreference: 'high-performance' });
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.06;
-renderer.shadowMap.enabled = !LOW_SPEC;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-// 画质档：low / medium / high（低档跳过环境反射与后处理，保住帧率与操作响应）
+// 画质档：low / medium / high（低档跳过环境反射、后处理与阴影，保住帧率与操作响应）
 const QUALITY_TIER = QUALITY_PARAM || resolveQuality(savedSettings.quality, detectQualityTier(renderer, LOW_SPEC, isTouch));
+// 像素比按画质档封顶：低档保持 1.0 清晰度，靠关阴影/省灯光省性能，不再靠糊画面换帧率
+const TIER_PIXEL_CAP = QUALITY_TIER === 'low' ? (isTouch ? 1 : 1.25) : QUALITY_TIER === 'medium' ? (isTouch ? 1.25 : 1.5) : (isTouch ? 1.5 : 2);
+renderer.setPixelRatio(LOW_SPEC ? 0.55 : Math.min(window.devicePixelRatio || 1, TIER_PIXEL_CAP));
+renderer.shadowMap.enabled = !LOW_SPEC && QUALITY_TIER !== 'low';
+renderer.shadowMap.type = QUALITY_TIER === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
 
 const scene = new THREE.Scene();
 // 医院白天/值班基调：干净的青灰背景 + 淡雾，分区靠导视色、灯箱和柔和补光区分
@@ -742,8 +744,9 @@ window.addEventListener('resize', () => {
 const hemi = new THREE.HemisphereLight(0xf2f7ff, 0xbfc7c1, 0.78);
 scene.add(hemi);
 const dirLight = new THREE.DirectionalLight(0xfff6e8, 1.22);
-dirLight.castShadow = true;
+dirLight.castShadow = QUALITY_TIER !== 'low';
 dirLight.shadow.mapSize.set(2048, 2048);
+if (QUALITY_TIER !== 'high') dirLight.shadow.mapSize.set(1024, 1024);
 dirLight.shadow.radius = 2.2;
 dirLight.shadow.camera.left = -12; dirLight.shadow.camera.right = 12;
 dirLight.shadow.camera.top = 12; dirLight.shadow.camera.bottom = -12;
@@ -752,7 +755,9 @@ dirLight.shadow.bias = -0.0004;
 scene.add(dirLight);
 scene.add(dirLight.target);
 const corridorLight = new THREE.PointLight(0xfff2df, 60, 52, 1.4); corridorLight.position.set(0, 2.85, 0); scene.add(corridorLight);
-const corridorLight2 = new THREE.PointLight(0xfff2df, 42, 40, 1.4); corridorLight2.position.set(0, 2.85, -8); scene.add(corridorLight2);
+// 低画质档只留 1 盏走廊点光，少算每像素灯光
+const corridorLight2 = new THREE.PointLight(0xfff2df, 42, 40, 1.4); corridorLight2.position.set(0, 2.85, -8);
+if (QUALITY_TIER !== 'low') scene.add(corridorLight2);
 // E4：二级窗光/辅助光——长廊三处低强度冷暖补光，拉开纵深、压平顶光死角；低画质关
 const fillLights = [];
 if (QUALITY_TIER !== 'low') {
@@ -6076,13 +6081,16 @@ function applyPerfLevel(level) {
     dirLight.castShadow = false;
     renderer.shadowMap.enabled = false;
     hemi.intensity = 0.95;
+    // 再省灯光：关掉辅助点光（整盏灯从着色里去掉）
+    for (const fl of fillLights) fl.visible = false;
+    corridorLight2.visible = false;
     renderer.setPixelRatio(Math.min(_perfPixelRatio, 1));
     if (postfx) postfx.setSize(window.innerWidth, window.innerHeight);
     scene.traverse(o => { if (o.isMesh && o.material) o.material.needsUpdate = true; });
   }
   if (level >= 2) {
     scene.environment = null;
-    renderer.setPixelRatio(0.75);
+    renderer.setPixelRatio(0.85);
     if (postfx) postfx.setSize(window.innerWidth, window.innerHeight);
   }
 }

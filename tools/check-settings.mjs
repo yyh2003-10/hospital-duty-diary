@@ -46,7 +46,7 @@ const mainSrc = fs.readFileSync(path.join(root, 'src', 'main.js'), 'utf8');
 const htmlSrc = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const cssSrc = fs.readFileSync(path.join(root, 'src', 'style.css'), 'utf8');
 const wiring = [
-  ['分级降级函数', mainSrc.includes('function applyPerfLevel(level)') && mainSrc.includes('perf.level >= 2') && mainSrc.includes('renderer.setPixelRatio(0.75)')],
+  ['分级降级函数', mainSrc.includes('function applyPerfLevel(level)') && mainSrc.includes('perf.level >= 2') && mainSrc.includes('renderer.setPixelRatio(0.85)')],
   ['切后台不误降', mainSrc.includes("document.addEventListener('visibilitychange'")],
   ['画质设置接入渲染档', mainSrc.includes('resolveQuality(savedSettings.quality') && mainSrc.includes("from './settings.js'")],
   ['设置界面渲染', mainSrc.includes('function refreshSettingsUI()') && mainSrc.includes('saveSettings(saveStore, currentSettings)')],
@@ -159,7 +159,7 @@ try {
     ok('降级 1 级像素比<=1', st.perf.level === 1 && st.perf.pixelRatio <= 1, JSON.stringify(st.perf));
     await page.evaluate(() => window.__bddTest.setPerfLevel(2));
     st = await snap(page);
-    ok('降级 2 级像素比=0.75', st.perf.level === 2 && Math.abs(st.perf.pixelRatio - 0.75) < 0.001, JSON.stringify(st.perf));
+    ok('降级 2 级像素比=0.85', st.perf.level === 2 && Math.abs(st.perf.pixelRatio - 0.85) < 0.001, JSON.stringify(st.perf));
 
     ok('全程无页面错误 / 控制台错误', errors.length === 0, errors.slice(0, 3).join(' | '));
     await ctx.close();

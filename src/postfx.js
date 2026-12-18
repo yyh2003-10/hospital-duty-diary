@@ -124,17 +124,28 @@ const GradeShader = {
 };
 
 // 根据设备与渲染器判断画质档
+// 触屏设备按硬件线索判断：内存小/核心少/入门 GPU 直接走低档，避免一进游戏就卡
+// 只有中高端触屏设备才用中档；桌面仍为高档。玩家可在开始界面手动改档。
 export function detectQualityTier(renderer, lowSpec = false, touch = false) {
   if (lowSpec) return 'low';
   let software = false;
+  let gpu = '';
   try {
     const gl = renderer.getContext();
     const dbg = gl.getExtension('WEBGL_debug_renderer_info');
     const name = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : '';
+    gpu = name;
     software = /swiftshader|llvmpipe|software/i.test(name);
   } catch (e) {}
   if (software) return 'low';
-  return touch ? 'medium' : 'high';
+  if (!touch) return 'high';
+  const nav = typeof navigator !== 'undefined' ? navigator : {};
+  const mem = Number(nav.deviceMemory || 0);
+  const cores = Number(nav.hardwareConcurrency || 0);
+  if (mem && mem <= 4) return 'low';
+  if (cores && cores <= 6) return 'low';
+  if (/Adreno.*\b([2-5]\d\d)\b|Mali-[GT](3\d|[1-6]\d)|PowerVR|Vivante|WebGL 1/i.test(gpu)) return 'low';
+  return 'medium';
 }
 
 export function createPostFX(renderer, scene, camera, options = {}) {
