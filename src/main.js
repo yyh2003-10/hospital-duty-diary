@@ -957,6 +957,7 @@ let selectedCarrySlot = -1;
 const TAB_WHEEL_HOLD_MS = 500;
 let weaponWheelOpen = false;
 let weaponWheelTimer = 0;
+let tabHoldReady = false;
 let tabPressCancelled = false;
 let weaponWheelPreviewSlot = -1;
 let weaponWheelCursorX = 0, weaponWheelCursorY = 0;
@@ -3825,6 +3826,7 @@ window.addEventListener('keydown', e => {
   if (e.code === 'Escape' && (weaponWheelOpen || weaponWheelTimer)) {
     e.preventDefault();
     tabPressCancelled = true;
+    tabHoldReady = false;
     if (weaponWheelTimer) { clearTimeout(weaponWheelTimer); weaponWheelTimer = 0; }
     closeWeaponWheel(false);
     return;
@@ -3842,8 +3844,13 @@ window.addEventListener('keydown', e => {
   if (game.state === 'playing' && !e.repeat && e.code === 'Tab') {
     e.preventDefault();
     tabPressCancelled = false;
+    tabHoldReady = false;
     if (weaponWheelTimer) clearTimeout(weaponWheelTimer);
-    weaponWheelTimer = setTimeout(() => { weaponWheelTimer = 0; openWeaponWheel(); }, TAB_WHEEL_HOLD_MS);
+    weaponWheelTimer = setTimeout(() => { weaponWheelTimer = 0; tabHoldReady = true; }, TAB_WHEEL_HOLD_MS);
+  } else if (game.state === 'playing' && e.repeat && e.code === 'Tab' && tabHoldReady && !weaponWheelOpen) {
+    e.preventDefault();
+    tabHoldReady = false;
+    openWeaponWheel();
   }
   if (game.state === 'playing' && !e.repeat && e.code === 'KeyR') cycleCarriedWeapon(1);
   if (game.state === 'playing' && !e.repeat && /^(Digit|Numpad)[0-9]$/.test(e.code)) {
@@ -3860,8 +3867,10 @@ window.addEventListener('keyup', e => {
   keys[e.code] = false;
   if (e.code !== 'Tab') return;
   e.preventDefault();
-  if (tabPressCancelled) { tabPressCancelled = false; return; }
+  if (tabPressCancelled) { tabPressCancelled = false; tabHoldReady = false; return; }
+  tabHoldReady = false;
   if (weaponWheelTimer) { clearTimeout(weaponWheelTimer); weaponWheelTimer = 0; }
+  tabHoldReady = false;
   if (weaponWheelOpen) {
     closeWeaponWheel(true);
   } else if (game.state === 'playing') cycleCarriedWeapon(1);

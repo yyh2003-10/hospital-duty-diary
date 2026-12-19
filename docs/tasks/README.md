@@ -13,6 +13,14 @@
 | [TASK-03 NPC 敌对反应](TASK-03-npc-reactions.md) | NPC 身份参数和挑衅升级状态机 | 新建 `src/npc_profiles.js`、`src/npc_reactions.js` |
 | [TASK-04 事件与剧情变化](TASK-04-story-events.md) | 条件触发、分支处理、可见后果的事件图 | 新建 `src/story_event_graph.js` |
 
+## 完整质量审核
+
+| 任务 | 交付 | 文件边界 |
+|---|---|---|
+| [TASK-05 完整游戏审核](TASK-05-full-game-audit.md) | 全流程审核矩阵、可复现缺陷清单、修复优先级与证据 | 游戏源码只读；报告写入 `docs/audits/`，不修代码、不部署 |
+
+该审核任务应固定一个 commit 和测试环境执行。与开发变更同时进行会影响复现和归因；审核者只汇总发现，修复另开任务。
+
 ## 共享接线约定
 
 - 模块不要直接读取 DOM、全局 `scene` 或输入设备；由主循环传入数据和回调。
