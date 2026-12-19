@@ -181,13 +181,16 @@
   body.touch #minimapWrap { position: absolute; top: 12px; left: 12px; bottom: auto; }
   body.touch #gearHud { left:12px; top:154px; bottom:auto; max-width:160px; font-size:11px; }
   body.touch #gearHud { pointer-events:auto; }
-  body.touch #weaponQuickbar { left:110px; right:12px; top:106px; bottom:auto; width:auto; max-width:460px; grid-template-columns:repeat(9,40px); gap:3px; overflow-x:auto; scrollbar-width:none; }
+  body.touch #weaponQuickbar { left:max(110px,calc(env(safe-area-inset-left) + 98px)); right:max(12px,env(safe-area-inset-right)); top:max(106px,calc(env(safe-area-inset-top) + 94px)); bottom:auto; width:auto; max-width:520px; grid-template-columns:repeat(9,48px); gap:4px; overflow-x:auto; overflow-y:hidden; padding:2px 2px 5px; scrollbar-width:thin; scrollbar-color:rgba(255,215,94,.62) rgba(8,12,10,.38); scroll-snap-type:x mandatory; overscroll-behavior-x:contain; }
   body.touch #weaponQuickbar::-webkit-scrollbar { display:none; }
-  body.touch .weaponQuickSlot { height:42px; border-radius:6px; padding:3px 1px; }
-  body.touch .weaponQuickIcon { font-size:14px; }
-  body.touch .weaponQuickName { font-size:7px; }
+  body.touch .weaponQuickSlot { min-height:48px; height:52px; border-radius:8px; padding:4px 2px; scroll-snap-align:start; }
+  body.touch .weaponQuickSlot:hover { transform:none; border-color:rgba(255,255,255,.55); }
+  body.touch .weaponQuickSlot:active { transform:scale(.94); }
+  body.touch .weaponQuickSlot.selected { transform:translateY(-2px); border-width:2px; background:linear-gradient(155deg,rgba(66,78,58,.98),rgba(25,31,23,.98)); box-shadow:0 0 18px color-mix(in srgb,var(--slot-color,#ffd75e) 62%,transparent),0 4px 14px rgba(0,0,0,.5); }
+  body.touch .weaponQuickIcon { font-size:17px; }
+  body.touch .weaponQuickName { font-size:8px; }
   body.touch .weaponQuickNumber { left:3px; top:2px; font-size:8px; }
-  body.touch .weaponQuickCharges { right:2px; top:2px; font-size:6px; }
+  body.touch .weaponQuickCharges { right:3px; top:2px; font-size:7px; }
   body.touch #bottom { left: 50%; right: auto; transform: translateX(-50%); bottom: max(20px, env(safe-area-inset-bottom)); }
   body.touch #bars { width: 200px; gap: 5px; }
   body.touch .bar { height: 13px; }

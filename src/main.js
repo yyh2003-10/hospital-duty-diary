@@ -1202,7 +1202,7 @@ function selectCarrySlot(slot) {
 }
 
 function cycleCarriedWeapon(dir) {
-  if (game.state !== 'playing' || player.state !== 'normal' || player.stunT > 0) return false;
+  if (game.state !== 'playing') return false;
   if (pushables.grabbed) {
     showBark({ name: '提示' }, `先按 ${isTouch ? '情境键' : 'F'} 松开${pushables.grabbed.label}再拿武器。`);
     return false;
