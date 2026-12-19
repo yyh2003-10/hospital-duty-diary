@@ -181,7 +181,7 @@
   body.touch #minimapWrap { position: absolute; top: 12px; left: 12px; bottom: auto; }
   body.touch #gearHud { left:12px; top:154px; bottom:auto; max-width:160px; font-size:11px; }
   body.touch #gearHud { pointer-events:auto; }
-  body.touch #weaponQuickbar { left:max(110px,calc(env(safe-area-inset-left) + 98px)); right:max(12px,env(safe-area-inset-right)); top:max(106px,calc(env(safe-area-inset-top) + 94px)); bottom:auto; width:auto; max-width:520px; grid-template-columns:repeat(9,48px); gap:4px; overflow-x:auto; overflow-y:hidden; padding:2px 2px 5px; scrollbar-width:thin; scrollbar-color:rgba(255,215,94,.62) rgba(8,12,10,.38); scroll-snap-type:x mandatory; overscroll-behavior-x:contain; }
+  body.touch #weaponQuickbar { left:max(110px,calc(env(safe-area-inset-left) + 98px)); right:max(12px,env(safe-area-inset-right)); top:max(106px,calc(env(safe-area-inset-top) + 94px)); bottom:auto; width:auto; max-width:520px; grid-auto-flow:column; grid-template-columns:none; grid-template-rows:52px; grid-auto-columns:48px; gap:4px; overflow-x:auto; overflow-y:hidden; padding:2px 2px 5px; scrollbar-width:thin; scrollbar-color:rgba(255,215,94,.62) rgba(8,12,10,.38); scroll-snap-type:x mandatory; overscroll-behavior-x:contain; }
   body.touch #weaponQuickbar::-webkit-scrollbar { display:none; }
   body.touch .weaponQuickSlot { min-height:48px; height:52px; border-radius:8px; padding:4px 2px; scroll-snap-align:start; }
   body.touch .weaponQuickSlot:hover { transform:none; border-color:rgba(255,255,255,.55); }
