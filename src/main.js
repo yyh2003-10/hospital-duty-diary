@@ -954,7 +954,7 @@ function spawnItem(defId, x, y, z, parent = world) {
 /* ---------------- C2：随身武器快捷栏（自带小件，大件仍需拾取） ---------------- */
 const carriedItems = [];
 let selectedCarrySlot = -1;
-const TAB_WHEEL_HOLD_MS = 260;
+const TAB_WHEEL_HOLD_MS = 500;
 let weaponWheelOpen = false;
 let weaponWheelTimer = 0;
 let tabPressCancelled = false;
