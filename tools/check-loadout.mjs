@@ -129,11 +129,11 @@ try {
     ok('按 3 手动切换到针管', st.player.equipped === 'med_syringe' && st.selectedSlot === 2 && st.handMesh.id === 'med_syringe' && st.handMesh.inHand === true && st.handMesh.visible === true);
 
     // 3. Tab 循环到下一槽（槽 4 超大针筒）
-    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab', { delay: 50 });
     st = await waitSnap(page, s => s.player.equipped === 'med_syringe_giant', 3000);
     ok('Tab 循环切换到下一件随身武器', st.player.equipped === 'med_syringe_giant' && st.selectedSlot === 3 && st.handMesh.inHand === true, `equipped=${st.player.equipped} slot=${st.selectedSlot}`);
     // 再按一次 Tab 到手术刀（槽 5）
-    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab', { delay: 50 });
     st = await waitSnap(page, s => s.player.equipped === 'med_scalpel', 3000);
     ok('Tab 继续切换到手术刀', st.player.equipped === 'med_scalpel' && st.selectedSlot === 4 && st.handMesh.inHand === true, `equipped=${st.player.equipped} slot=${st.selectedSlot}`);
 

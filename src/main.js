@@ -954,9 +954,11 @@ function spawnItem(defId, x, y, z, parent = world) {
 /* ---------------- C2：随身武器快捷栏（自带小件，大件仍需拾取） ---------------- */
 const carriedItems = [];
 let selectedCarrySlot = -1;
+const TAB_WHEEL_HOLD_MS = 260;
 let weaponWheelOpen = false;
 let weaponWheelTimer = 0;
 let tabPressCancelled = false;
+let tabPressAt = null;
 let weaponWheelPreviewSlot = -1;
 let weaponWheelCursorX = 0, weaponWheelCursorY = 0;
 
@@ -3824,6 +3826,7 @@ window.addEventListener('keydown', e => {
   if (e.code === 'Escape' && (weaponWheelOpen || weaponWheelTimer)) {
     e.preventDefault();
     tabPressCancelled = true;
+    tabPressAt = null;
     if (weaponWheelTimer) { clearTimeout(weaponWheelTimer); weaponWheelTimer = 0; }
     closeWeaponWheel(false);
     return;
@@ -3841,8 +3844,9 @@ window.addEventListener('keydown', e => {
   if (game.state === 'playing' && !e.repeat && e.code === 'Tab') {
     e.preventDefault();
     tabPressCancelled = false;
+    tabPressAt = e.timeStamp;
     if (weaponWheelTimer) clearTimeout(weaponWheelTimer);
-    weaponWheelTimer = setTimeout(() => { weaponWheelTimer = 0; openWeaponWheel(); }, 150);
+    weaponWheelTimer = setTimeout(() => { weaponWheelTimer = 0; openWeaponWheel(); }, TAB_WHEEL_HOLD_MS);
   }
   if (game.state === 'playing' && !e.repeat && e.code === 'KeyR') cycleCarriedWeapon(1);
   if (game.state === 'playing' && !e.repeat && /^(Digit|Numpad)[0-9]$/.test(e.code)) {
@@ -3859,14 +3863,21 @@ window.addEventListener('keyup', e => {
   keys[e.code] = false;
   if (e.code !== 'Tab') return;
   e.preventDefault();
+  const heldFor = tabPressAt === null ? 0 : Math.max(0, e.timeStamp - tabPressAt);
+  tabPressAt = null;
   if (tabPressCancelled) { tabPressCancelled = false; return; }
   if (weaponWheelTimer) { clearTimeout(weaponWheelTimer); weaponWheelTimer = 0; }
-  if (weaponWheelOpen) closeWeaponWheel(true);
-  else if (game.state === 'playing') cycleCarriedWeapon(1);
+  const heldForWheel = heldFor >= TAB_WHEEL_HOLD_MS;
+  if (heldForWheel && !weaponWheelOpen) openWeaponWheel();
+  if (weaponWheelOpen) {
+    closeWeaponWheel(heldForWheel);
+    if (!heldForWheel && game.state === 'playing') cycleCarriedWeapon(1);
+  } else if (game.state === 'playing') cycleCarriedWeapon(1);
 });
 window.addEventListener('blur', () => {
   for (const code of Object.keys(keys)) keys[code] = false;
   if (weaponWheelTimer) { clearTimeout(weaponWheelTimer); weaponWheelTimer = 0; }
+  tabPressAt = null;
   if (weaponWheelOpen) closeWeaponWheel(false);
   tabPressCancelled = true;
 });
