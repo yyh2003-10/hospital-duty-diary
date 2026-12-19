@@ -6815,6 +6815,12 @@ if (new URLSearchParams(window.location.search).get('test') === '1') {
       best.pos.set(x + dist, 0, z + dist * 0.5);
       return true;
     },
+    placeStoryActorNear(x, z, identities = ['patient', 'family', 'visitor']) {
+      const npc = ambientNpcs.find(n => n.downT <= 0 && identities.includes(n.identityKey));
+      if (!npc) return false;
+      npc.pos.set(x + 1, 0, z + 0.5);
+      return true;
+    },
     placeAtEnemy(id) {
       const e = enemies.find(en => en.id === id && !en.dead);
       if (!e) return false;

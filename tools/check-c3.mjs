@@ -245,7 +245,14 @@ try {
 
     // --- 路径 4：短事件 cart_knock 道歉（锁定项可见、后果进记忆） ---
     {
-      await page.evaluate(() => { window.__bddTest.setStoryAlert(0.6); window.__bddTest.noteStoryBump(); });
+      const actorPlaced = await page.evaluate(() => {
+        window.__bddTest.setPlayer(0, 40, 0);
+        const placed = window.__bddTest.placeStoryActorNear(0, 40);
+        window.__bddTest.setStoryAlert(0.6);
+        window.__bddTest.noteStoryBump();
+        return placed;
+      });
+      ok('康复走廊附近有短事件参与者', actorPlaced);
       const trig = await page.evaluate(() => window.__bddTest.triggerStoryEvent('cart_knock'));
       st = await waitSnap(page, s => s.state === 'choice' && s.story.active === 'cart_knock', 6000);
       ok('触发短事件 cart_knock 打开选择', trig === true && st.story.active === 'cart_knock' && st.state === 'choice', JSON.stringify(st.story));
