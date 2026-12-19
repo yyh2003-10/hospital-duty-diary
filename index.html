@@ -29,6 +29,17 @@
   <button id="btnChallenge">⏱ 清场</button>
   <button id="btnPause" aria-label="暂停">⏸ 暂停</button>
   <div id="gearHud">靠近场景物品按 G 拾取</div>
+  <div id="weaponQuickbar" aria-label="随身装备快捷栏"></div>
+  <div id="weaponWheel" aria-hidden="true" role="dialog" aria-label="选择随身装备">
+    <div class="weaponWheelPanel">
+      <div class="weaponWheelTitle">随身装备 <span>按住 TAB 选择 · 松开确认 · 滚轮预览</span></div>
+      <div class="weaponWheelRing">
+        <div id="weaponWheelSlots"></div>
+        <div class="weaponWheelCenter"><span id="weaponWheelIcon">＋</span><b id="weaponWheelName">空手</b><small id="weaponWheelDetail">移动鼠标选择装备</small></div>
+      </div>
+      <div class="weaponWheelFoot">ESC 取消</div>
+    </div>
+  </div>
   <div id="barkBox"><span id="barkName"></span><span id="barkText"></span></div>
   <div id="minimapWrap"><canvas id="minimap" width="120" height="190"></canvas><div id="minimapLegend"><span class="lgCart">■ 护理小推车</span><span class="lgTherapy">■ 理疗仪</span></div></div>
   <div id="bottom">
@@ -92,7 +103,8 @@
       <div><b>左键 / J</b> 三连安抚 · 第三下灭火器重击</div>
       <div><b>右键 / K</b> 灭火器喷射（怒气满时）</div>
       <div><b>G / Q / X</b> 拾取 / 使用 / 丢下物品</div>
-      <div><b>1-9 / Tab</b> 切换随身武器（0 空手 · 滚轮也可切）</div>
+      <div><b>按住 Tab</b> 打开武器轮盘（鼠标选择 · 松开确认）</div>
+      <div><b>1-9 / 滚轮</b> 快速切换随身装备（0 空手）</div>
       <div><b>Shift</b> 奔跑 · <b>空格</b> 闪避 · <b>P</b> 暂停</div>
       <div><b>C</b> 限时清场挑战（自由活动，轮流两种目标）</div>
       <div><b>M</b> 静音 / 开声（右上角按钮也可点）</div>
@@ -100,7 +112,7 @@
     <div class="ctrls" id="ctrlsTouch" style="display:none">
       <div><b>左侧摇杆 / 右侧滑动</b> 移动 / 转动视角；推至外圈奔跑</div>
       <div><b>💬 情境键</b> 点按互动、拾取/使用或抓住设备 · 护理时按住 · 持物长按丢下</div>
-      <div><b>底部装备栏</b> 点按切换随身武器（超大针筒等）</div>
+      <div><b>顶部装备快捷栏</b> 点按切换随身装备（超大针筒等）</div>
       <div><b>👊 拍击</b> 安抚闹事者 · <b>💨 闪避</b> 短冲刺躲攻击</div>
       <div><b>🧯 灭火</b> 怒气满时出现</div>
       <div><b>⏱ 清场</b> 自由活动时点它开始限时清场挑战 · <b>🔊</b> 静音开关在右上角</div>

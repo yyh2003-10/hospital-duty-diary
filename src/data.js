@@ -291,7 +291,8 @@ const ITEM_DEFS = [
     pickupable: true,
     carryable: true,
     // 快而轻的连刺，命中使敌人减速（镇静）
-    swing: { damage: 16, knockback: 1.4, range: 2.0, arc: 0.85, slow: 1.6 },
+    swing: { damage: 16, knockback: 1.4, range: 2.0, arc: 0.85, slow: 1.6, style: 'thrust', moveName: '镇静快刺', windup: 0.14, active: 0.09, recovery: 0.42,
+      finisher: { label: '镇静连刺', damageScale: 1.2, rangeBonus: 0.15, slow: 3.2, stun: 0.45 } },
     // Q：向前扎一针（单体），高额减速 + 短眩晕，可用 4 次后掉落充装
     effect: { kind: 'special', mode: 'single', name: '扎针镇静', damage: 14, knockback: 1.2, range: 2.2, angle: 0.7, charges: 4, slow: 3, stun: 0.7 },
   },
@@ -307,7 +308,8 @@ const ITEM_DEFS = [
     carryable: true,
     holdScale: 1.15,
     // 夸张的大针筒：挥动慢但范围大、伤害高，命中减速
-    swing: { damage: 36, knockback: 4.0, range: 2.9, arc: 1.25, slow: 2.2 },
+    swing: { damage: 36, knockback: 4.0, range: 2.9, arc: 1.25, slow: 2.2, stun: 0.32, style: 'heavy', moveName: '重型镇静扫', windup: 0.34, active: 0.16, recovery: 0.88,
+      finisher: { label: '巨型针筒重扫', damageScale: 1.35, knockbackScale: 1.55, rangeBonus: 0.45, arcBonus: 0.22, slow: 3.2, stun: 0.7 } },
     // Q：巨型针筒猛扎（单体），高伤 + 长减速 + 眩晕，可用 3 次后充装
     effect: { kind: 'special', mode: 'single', name: '超大针筒猛扎', damage: 42, knockback: 4.2, range: 3.0, angle: 0.8, charges: 3, slow: 4, stun: 1.4 },
   },
@@ -321,7 +323,8 @@ const ITEM_DEFS = [
     pickupable: true,
     carryable: true,
     // 极快的小刀，伤害不高但连击不断手
-    swing: { damage: 18, knockback: 1.6, range: 2.05, arc: 0.9 },
+    swing: { damage: 18, knockback: 1.6, range: 2.05, arc: 0.9, pierce: true, style: 'slash', moveName: '快速破防', windup: 0.13, active: 0.08, recovery: 0.39,
+      finisher: { label: '破防三连刺', damageScale: 1.55, knockbackScale: 0.85, rangeBonus: 0.12, pierce: true } },
     // Q：手术刀突刺（单体），破格挡直取要害
     effect: { kind: 'special', mode: 'single', name: '手术刀突刺', damage: 30, knockback: 2.2, range: 2.4, angle: 0.6, charges: 3, stun: 0.5, pierce: true },
   },
@@ -334,7 +337,8 @@ const ITEM_DEFS = [
     color: 0xb9c4cc,
     pickupable: true,
     carryable: true,
-    swing: { damage: 15, knockback: 3.4, range: 2.1, arc: 1.0 },
+    swing: { damage: 15, knockback: 3.4, range: 2.1, arc: 1.0, stun: 0.48, style: 'clamp', moveName: '夹制控场', windup: 0.21, active: 0.11, recovery: 0.55,
+      finisher: { label: '关节锁定', damageScale: 1.2, knockbackScale: 0.6, stun: 1.1 } },
     // Q：夹住要害（单体），中伤 + 眩晕
     effect: { kind: 'special', mode: 'single', name: '夹制要害', damage: 20, knockback: 3.0, range: 2.2, angle: 0.7, charges: 3, stun: 1.0 },
   },
@@ -348,7 +352,8 @@ const ITEM_DEFS = [
     pickupable: true,
     carryable: true,
     // 挥击带火星，命中点燃敌人（持续灼烧）
-    swing: { damage: 24, knockback: 2.6, range: 2.3, arc: 1.1, burn: 2.5 },
+    swing: { damage: 24, knockback: 2.6, range: 2.3, arc: 1.1, burn: 2.5, style: 'ember', moveName: '灼烧横扫', windup: 0.27, active: 0.13, recovery: 0.66,
+      finisher: { label: '艾火燎原', damageScale: 1.15, knockbackScale: 1.2, rangeBonus: 0.35, arcBonus: 0.3, burn: 4.4 } },
     // Q：扇出火星锥，范围灼烧 + 减速
     effect: { kind: 'special', mode: 'cone', name: '艾火燎原', damage: 16, knockback: 2.4, range: 3.4, angle: 1.05, charges: 3, burn: 3.5, slow: 2 },
   },
@@ -363,7 +368,7 @@ const ITEM_DEFS = [
     carryable: true,
     carryUses: 2,
     // 含在手里当硬物敲击；主要用途是 Q 立即回血
-    swing: { damage: 10, knockback: 1.6, range: 1.9, arc: 0.9 },
+    swing: { damage: 10, knockback: 1.6, range: 1.9, arc: 0.9, style: 'tap', moveName: '轻敲补给', windup: 0.17, active: 0.1, recovery: 0.48 },
     effect: { kind: 'heal', amount: 32 },
   },
   // ---- B1 补给：值班咖啡（恢复体力并短暂提神加速） ----

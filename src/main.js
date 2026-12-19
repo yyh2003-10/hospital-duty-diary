@@ -954,6 +954,159 @@ function spawnItem(defId, x, y, z, parent = world) {
 /* ---------------- C2：随身武器快捷栏（自带小件，大件仍需拾取） ---------------- */
 const carriedItems = [];
 let selectedCarrySlot = -1;
+let weaponWheelOpen = false;
+let weaponWheelTimer = 0;
+let tabPressCancelled = false;
+let weaponWheelPreviewSlot = -1;
+let weaponWheelCursorX = 0, weaponWheelCursorY = 0;
+
+const WEAPON_ICONS = {
+  med_bottle_blue: '🧴', med_box_white: '💊', med_syringe: '💉', med_syringe_giant: '💉',
+  med_scalpel: '✂️', med_forceps: '🗜️', med_moxa: '♨️', med_pill: '💊', tool_coffee: '☕',
+};
+const WEAPON_SHORT_NAMES = {
+  med_bottle_blue: '药瓶', med_box_white: '药盒', med_syringe: '针管', med_syringe_giant: '大针筒',
+  med_scalpel: '手术刀', med_forceps: '镊子', med_moxa: '艾棒', med_pill: '药丸', tool_coffee: '咖啡',
+};
+
+function weaponSlotDetail(item) {
+  const { swing, effect } = item.def;
+  const style = swing?.moveName || (swing ? `近战 ${swing.damage}` : '辅助');
+  const skill = effect.kind === 'special' ? effect.name
+    : effect.kind === 'heal' ? `恢复 ${effect.amount} 体力`
+      : effect.kind === 'energy' ? '恢复体力并提神'
+        : effect.kind === 'stun' ? '扇形喷射压制'
+          : effect.kind === 'throw' ? '投掷并击退' : '可使用';
+  const charges = item.refillT > 0
+    ? `充装 ${Math.ceil(item.refillT)} 秒`
+    : `可用 ${Math.max(0, item.charges | 0)}/${item.maxCharges || 1}`;
+  return `${style} · ${skill} · ${charges}`;
+}
+
+function setupWeaponSelectionUI() {
+  const quickbar = $('weaponQuickbar');
+  const wheelSlots = $('weaponWheelSlots');
+  if (!quickbar || !wheelSlots) return;
+  quickbar.replaceChildren();
+  wheelSlots.replaceChildren();
+  carriedItems.forEach((item, index) => {
+    const color = `#${(item.def.color || 0xffd75e).toString(16).padStart(6, '0')}`;
+    const icon = WEAPON_ICONS[item.def.id] || '✚';
+    const name = WEAPON_SHORT_NAMES[item.def.id] || item.def.name;
+    const quick = document.createElement('button');
+    quick.type = 'button';
+    quick.className = 'weaponQuickSlot';
+    quick.style.setProperty('--slot-color', color);
+    quick.setAttribute('aria-label', `${index + 1} ${item.def.name}`);
+    quick.innerHTML = `<span class="weaponQuickNumber">${index + 1}</span><span class="weaponQuickIcon"></span><span class="weaponQuickName"></span><span class="weaponQuickCharges"></span>`;
+    quick.querySelector('.weaponQuickIcon').textContent = icon;
+    quick.querySelector('.weaponQuickName').textContent = name;
+    quick.addEventListener('click', () => { if (game.state === 'playing') selectCarrySlot(index); });
+    quickbar.append(quick);
+
+    const angle = -Math.PI / 2 + index * Math.PI * 2 / carriedItems.length;
+    const slot = document.createElement('button');
+    slot.type = 'button';
+    slot.className = 'weaponWheelSlot';
+    slot.style.left = `${50 + Math.cos(angle) * 37}%`;
+    slot.style.top = `${50 + Math.sin(angle) * 37}%`;
+    slot.style.setProperty('--slot-color', color);
+    slot.setAttribute('aria-label', `${index + 1} ${item.def.name}`);
+    slot.innerHTML = `<span class="weaponWheelNumber">${index + 1}</span><span class="weaponWheelIcon"></span><b class="weaponWheelName"></b><small class="weaponWheelCharges"></small>`;
+    slot.querySelector('.weaponWheelIcon').textContent = icon;
+    slot.querySelector('.weaponWheelName').textContent = name;
+    slot.addEventListener('pointerenter', () => { if (!weaponWheelOpen) return; weaponWheelPreviewSlot = index; renderWeaponWheel(); });
+    slot.addEventListener('click', () => { if (weaponWheelOpen) closeWeaponWheel(true, index); });
+    wheelSlots.append(slot);
+  });
+  renderWeaponQuickbar();
+}
+
+function renderWeaponQuickbar() {
+  const quickbar = $('weaponQuickbar');
+  if (!quickbar) return;
+  [...quickbar.children].forEach((button, index) => {
+    const item = carriedItems[index];
+    if (!item) return;
+    const empty = item.refillT > 0;
+    button.disabled = empty;
+    button.classList.toggle('selected', selectedCarrySlot === index && player.equippedItem === item);
+    button.title = `${index + 1} · ${item.def.name} · ${weaponSlotDetail(item)}`;
+    button.setAttribute('aria-pressed', String(selectedCarrySlot === index && player.equippedItem === item));
+    button.querySelector('.weaponQuickCharges').textContent = empty ? '⟳' : item.maxCharges > 1 ? `${item.charges}/${item.maxCharges}` : '';
+  });
+}
+
+function renderWeaponWheel() {
+  const wheel = $('weaponWheel');
+  const slots = $('weaponWheelSlots');
+  if (!wheel || !slots) return;
+  wheel.classList.toggle('open', weaponWheelOpen);
+  wheel.setAttribute('aria-hidden', String(!weaponWheelOpen));
+  [...slots.children].forEach((button, index) => {
+    const item = carriedItems[index];
+    if (!item) return;
+    button.disabled = item.refillT > 0;
+    button.classList.toggle('selected', weaponWheelPreviewSlot === index);
+    button.querySelector('.weaponWheelCharges').textContent = item.refillT > 0
+      ? `充装 ${Math.ceil(item.refillT)} 秒`
+      : item.maxCharges > 1 ? `${item.charges}/${item.maxCharges} 次` : '随身装备';
+  });
+  const preview = weaponWheelPreviewSlot >= 0 ? carriedItems[weaponWheelPreviewSlot] : null;
+  $('weaponWheelIcon').textContent = preview ? WEAPON_ICONS[preview.def.id] || '✚' : '✋';
+  $('weaponWheelName').textContent = preview ? preview.def.name : '空手';
+  $('weaponWheelDetail').textContent = preview ? weaponSlotDetail(preview) : '收起当前装备';
+}
+
+function openWeaponWheel() {
+  if (game.state !== 'playing' || isTouch || weaponWheelOpen) return;
+  weaponWheelOpen = true;
+  weaponWheelPreviewSlot = player.equippedItem?.carried ? selectedCarrySlot : -1;
+  weaponWheelCursorX = 0;
+  weaponWheelCursorY = 0;
+  renderWeaponWheel();
+}
+
+function closeWeaponWheel(commit, selected = weaponWheelPreviewSlot) {
+  if (!weaponWheelOpen) return;
+  weaponWheelOpen = false;
+  renderWeaponWheel();
+  if (!commit || game.state !== 'playing') return;
+  if (selected < 0) {
+    if (player.equippedItem?.carried) holsterCarriedItem(true);
+    else if (player.equippedItem) dropEquippedItem();
+    return;
+  }
+  const item = carriedItems[selected];
+  if (item && item.refillT <= 0) equipCarriedSlot(selected, false);
+}
+
+function pointWeaponWheel(dx, dy) {
+  weaponWheelCursorX = clamp(weaponWheelCursorX + dx, -240, 240);
+  weaponWheelCursorY = clamp(weaponWheelCursorY + dy, -240, 240);
+  const radius = Math.hypot(weaponWheelCursorX, weaponWheelCursorY);
+  if (radius < 42) {
+    weaponWheelPreviewSlot = -1;
+  } else {
+    const angle = Math.atan2(weaponWheelCursorY, weaponWheelCursorX);
+    const turns = (angle + Math.PI / 2 + Math.PI * 2) % (Math.PI * 2);
+    weaponWheelPreviewSlot = Math.round(turns / (Math.PI * 2 / carriedItems.length)) % carriedItems.length;
+  }
+  renderWeaponWheel();
+}
+
+function aimWeaponWheelAt(x, y) {
+  weaponWheelCursorX = clamp(x, -240, 240);
+  weaponWheelCursorY = clamp(y, -240, 240);
+  const radius = Math.hypot(weaponWheelCursorX, weaponWheelCursorY);
+  if (radius < 42) weaponWheelPreviewSlot = -1;
+  else {
+    const angle = Math.atan2(weaponWheelCursorY, weaponWheelCursorX);
+    const turns = (angle + Math.PI / 2 + Math.PI * 2) % (Math.PI * 2);
+    weaponWheelPreviewSlot = Math.round(turns / (Math.PI * 2 / carriedItems.length)) % carriedItems.length;
+  }
+  renderWeaponWheel();
+}
 
 function initLoadout() {
   for (const id of LOADOUT_IDS) {
@@ -1281,7 +1434,10 @@ function applyWeaponOnHit(e, weapon, dir) {
   if (!weapon || e.dead) return;
   if (weapon.slow) e.slowT = Math.max(e.slowT || 0, weapon.slow);
   if (weapon.burn) { e.burnT = Math.max(e.burnT || 0, weapon.burn); e.burnTickT = 0; }
-  if (weapon.stun && !e.dead) e.stateT = Math.max(e.stateT || 0, weapon.stun);
+  if (weapon.stun && !e.dead && e.state !== 'down' && e.state !== 'getup') {
+    e.state = 'stagger';
+    e.stateT = Math.max(e.stateT || 0, weapon.stun);
+  }
   // 状态提示：让不同医疗武器的效果一眼可辨（灼烧/眩晕/减速）
   if (!e.dead) {
     const tag = weapon.burn ? '灼烧' : weapon.stun ? '眩晕' : weapon.slow ? '减速' : '';
@@ -1419,21 +1575,25 @@ function updateGearHUD() {
     const c = Math.max(0, Math.min(max, item.charges | 0));
     const pips = max > 1 ? ' ' + '●'.repeat(c) + '○'.repeat(max - c) : '';
     const swing = item.def.swing;
-    const hint = isTouch ? ' · 点这里切换 / 情境键使用' : ' · 1-9/Tab 切换 · Q 使用 · X 收起';
-    el.textContent = `🎒 [${selectedCarrySlot + 1}] ${item.def.name}${pips}${swing ? ` · 近战 ${swing.damage}` : ''}${hint}`;
+    const hint = isTouch ? ' · 点快捷栏切换 / 情境键使用' : ' · 按住 Tab 选武器 · 1-9/Tab 切换 · Q 技能 · X 收起';
+    el.textContent = `🎒 [${selectedCarrySlot + 1}] ${item.def.name}${pips}${swing ? ` · 近战 ${swing.damage}${swing.moveName ? ` · ${swing.moveName}` : ''}` : ''}${hint}`;
   } else if (!item && grabbed) {
     const pct = Math.round(((grabbed.def.rideSpeed || 1) - 1) * 100);
     el.textContent = `🛒 正在推 ${grabbed.label} · 移速 +${pct}% · ${isTouch ? '情境键' : 'F'} 松开 · 撞人更狠`;
   } else if (!item) {
-    el.textContent = (isTouch ? '靠近物品后点 ✋ 拾取' : '靠近场景物品按 G 拾取') + (isTouch ? ' · 点这里切换随身武器' : ' · 1-9/Tab 切换随身武器');
+    el.textContent = (isTouch ? '靠近物品后点 ✋ 拾取' : '靠近场景物品按 G 拾取') + (isTouch ? ' · 点快捷栏选武器' : ' · 按住 Tab 打开武器轮盘');
   } else {
     const swing = item.def.swing;
     const max = item.def.effect && item.def.effect.charges;
     const pips = max ? ' ' + '●'.repeat(Math.max(0, item.charges | 0)) + '○'.repeat(Math.max(0, max - (item.charges | 0))) : '';
-    const hint = isTouch ? ' · 情境键使用 / 长按丢下' : (swing ? (item.def.effect.kind === 'special' ? ' · 左键挥击 / Q 技能 / X 丢下' : ' · 左键挥击 / Q 喷射 / X 丢下') : ' · Q 使用 / X 丢下');
-    el.textContent = `🎒 ${item.def.name}${pips}${swing ? ` · 近战 ${swing.damage}` : ''}${hint}`;
+    const hint = isTouch
+      ? ' · 快捷栏切换 / 情境键使用 / 长按丢下'
+      : (swing ? (item.def.effect.kind === 'special' ? ' · Tab 轮盘切换 / 左键挥击 / Q 技能 / X 丢下' : ' · Tab 轮盘切换 / 左键挥击 / Q 喷射 / X 丢下') : ' · Tab 轮盘切换 / Q 使用 / X 丢下');
+    el.textContent = `🎒 ${item.def.name}${pips}${swing ? ` · 近战 ${swing.damage}${swing.moveName ? ` · ${swing.moveName}` : ''}` : ''}${hint}`;
   }
   el.classList.toggle('equipped', !!item);
+  renderWeaponQuickbar();
+  if (weaponWheelOpen) renderWeaponWheel();
 }
 
 function buildEnvironment() {
@@ -3654,12 +3814,21 @@ const keys = {};
 let camYaw = Math.PI, camPitch = 0.08;
 window.addEventListener('keydown', e => {
   keys[e.code] = true;
+  if (game.state === 'playing' && e.code === 'Tab') e.preventDefault();
   if (game.state === 'choice') {
     if (e.code === 'Digit1' || e.code === 'Numpad1') chooseStoryOption(0);
     if (e.code === 'Digit2' || e.code === 'Numpad2') chooseStoryOption(1);
     if (e.code === 'Digit3' || e.code === 'Numpad3') chooseStoryOption(2);
     return;
   }
+  if (e.code === 'Escape' && (weaponWheelOpen || weaponWheelTimer)) {
+    e.preventDefault();
+    tabPressCancelled = true;
+    if (weaponWheelTimer) { clearTimeout(weaponWheelTimer); weaponWheelTimer = 0; }
+    closeWeaponWheel(false);
+    return;
+  }
+  if (weaponWheelOpen) { e.preventDefault(); return; }
   if (e.code === 'KeyP' && game.state === 'playing') togglePause();
   if (e.code === 'KeyF' && !e.repeat && game.state === 'playing') interactNearby();
   if (e.code === 'KeyT' && !e.repeat && game.state === 'playing') startSandboxIncident();
@@ -3668,8 +3837,13 @@ window.addEventListener('keydown', e => {
   if (game.state === 'playing' && !e.repeat && e.code === 'KeyG') pickupNearbyItem();
   if (game.state === 'playing' && !e.repeat && e.code === 'KeyQ') useEquippedItem();
   if (game.state === 'playing' && !e.repeat && e.code === 'KeyX') dropEquippedItem();
-  // C2：数字键 1-9 直接选随身武器，0 空手，Tab/R 循环切换，滚轮也能切
-  if (game.state === 'playing' && !e.repeat && e.code === 'Tab') { e.preventDefault(); cycleCarriedWeapon(1); }
+  // C2：短按 Tab 顺序切换，按住打开轮盘并以鼠标方向预选。
+  if (game.state === 'playing' && !e.repeat && e.code === 'Tab') {
+    e.preventDefault();
+    tabPressCancelled = false;
+    if (weaponWheelTimer) clearTimeout(weaponWheelTimer);
+    weaponWheelTimer = setTimeout(() => { weaponWheelTimer = 0; openWeaponWheel(); }, 150);
+  }
   if (game.state === 'playing' && !e.repeat && e.code === 'KeyR') cycleCarriedWeapon(1);
   if (game.state === 'playing' && !e.repeat && /^(Digit|Numpad)[0-9]$/.test(e.code)) {
     const n = Number(e.code.slice(-1));
@@ -3681,9 +3855,23 @@ window.addEventListener('keydown', e => {
   if (game.state === 'playing' && !e.repeat && e.code === 'Space') { e.preventDefault(); tryDodge(); }
   if (story.active && (e.code === 'Space' || e.code === 'Enter' || e.code === 'KeyJ')) { e.preventDefault(); advanceStory(); }
 });
-window.addEventListener('keyup', e => { keys[e.code] = false; });
+window.addEventListener('keyup', e => {
+  keys[e.code] = false;
+  if (e.code !== 'Tab') return;
+  e.preventDefault();
+  if (tabPressCancelled) { tabPressCancelled = false; return; }
+  if (weaponWheelTimer) { clearTimeout(weaponWheelTimer); weaponWheelTimer = 0; }
+  if (weaponWheelOpen) closeWeaponWheel(true);
+  else if (game.state === 'playing') cycleCarriedWeapon(1);
+});
+window.addEventListener('blur', () => {
+  for (const code of Object.keys(keys)) keys[code] = false;
+  if (weaponWheelTimer) { clearTimeout(weaponWheelTimer); weaponWheelTimer = 0; }
+  if (weaponWheelOpen) closeWeaponWheel(false);
+  tabPressCancelled = true;
+});
 window.addEventListener('mousedown', e => {
-  if (game.state !== 'playing') return;
+  if (game.state !== 'playing' || weaponWheelOpen) return;
   if (document.pointerLockElement !== canvas) return;
   if (e.button === 0) tryAttack();
   if (e.button === 2) tryExtinguisher();
@@ -3691,10 +3879,21 @@ window.addEventListener('mousedown', e => {
 window.addEventListener('contextmenu', e => e.preventDefault());
 window.addEventListener('wheel', e => {
   if (game.state !== 'playing') return;
-  cycleCarriedWeapon(e.deltaY > 0 ? 1 : -1);
-}, { passive: true });
+  const dir = e.deltaY > 0 ? 1 : -1;
+  if (weaponWheelOpen) {
+    e.preventDefault();
+    weaponWheelPreviewSlot = cycleSlot(weaponWheelPreviewSlot, dir, carriedItems.length, i => carriedItems[i].refillT <= 0);
+    renderWeaponWheel();
+  } else cycleCarriedWeapon(dir);
+}, { passive: false });
 window.addEventListener('mousemove', e => {
-  if (document.pointerLockElement !== canvas || game.state !== 'playing') return;
+  if (game.state !== 'playing') return;
+  if (weaponWheelOpen) {
+    if (document.pointerLockElement === canvas) pointWeaponWheel(e.movementX, e.movementY);
+    else aimWeaponWheelAt(e.clientX - window.innerWidth / 2, e.clientY - window.innerHeight / 2);
+    return;
+  }
+  if (document.pointerLockElement !== canvas) return;
   // 限制单次事件的位移，防止指针锁定瞬间的异常 movementX 造成视角瞬间反转
   const dx = clamp(e.movementX, -110, 110);
   const dy = clamp(e.movementY, -110, 110);
@@ -3997,6 +4196,8 @@ function startAttackStep(step) {
   player.attackStep = step;
   player.attackT = 0;
   player.attackHitDone = false;
+  const swing = equippedSwing();
+  player.attackMove = step === 2 && swing?.finisher ? { ...swing, ...swing.finisher } : swing;
   AudioSys.whoosh();
   const target = nearestEnemy(4.2);
   if (target) {
@@ -4011,12 +4212,16 @@ function playerAttackUpdate(dt) {
   const p = player;
   p.attackT += dt;
   const step = p.attackStep;
-  const hitAt = 0.24, hitWindow = 0.13, end = 0.68;
+  const swing = p.attackMove;
+  const hitAt = swing?.windup ?? (swing?.style === 'heavy' ? 0.31 : 0.24);
+  const hitWindow = swing?.active ?? 0.13;
+  const end = hitAt + hitWindow + (swing?.recovery ?? 0.31);
   const t = p.attackT;
   const r = p.rig;
   const tunedForNurseModel = r.modelReady;
   // 蓄势 → 重心转移 → 挥击 → 收势；第三击使用双手重击。
   const smashHit = step === 2;
+  const weaponStyle = swing?.style || 'punch';
   const side = step === 1 ? -1 : 1;
   const arm = step === 1 ? r.armL : r.armR;
   const supportArm = step === 1 ? r.armR : r.armL;
@@ -4024,11 +4229,13 @@ function playerAttackUpdate(dt) {
   const supportElbow = step === 1 ? r.elbowR : r.elbowL;
   if (t < hitAt) {
     const load = Math.min(1, t / hitAt);
-    const windupAngle = tunedForNurseModel
-      ? (smashHit ? -0.9 : -0.62)
-      : (smashHit ? -2.7 : -2.35);
+    const windupAngle = weaponStyle === 'heavy'
+      ? (tunedForNurseModel ? -1.08 : -2.8)
+      : weaponStyle === 'thrust'
+        ? (tunedForNurseModel ? -0.35 : -1.45)
+        : tunedForNurseModel ? (smashHit ? -0.9 : -0.62) : (smashHit ? -2.7 : -2.35);
     arm.rotation.x = lerp(arm.rotation.x, windupAngle, 0.18 + load * 0.12);
-    arm.rotation.z = lerp(arm.rotation.z, side * 0.2, 0.14);
+    arm.rotation.z = lerp(arm.rotation.z, weaponStyle === 'ember' ? -side * 0.55 : side * (weaponStyle === 'thrust' ? 0.04 : 0.2), 0.14);
     elbow.rotation.x = lerp(elbow.rotation.x, tunedForNurseModel ? -0.48 : smashHit ? -0.95 : -0.78, 0.16);
     supportArm.rotation.x = lerp(supportArm.rotation.x, tunedForNurseModel ? -0.3 : smashHit ? -2.35 : -0.65, 0.16);
     supportElbow.rotation.x = lerp(supportElbow.rotation.x, tunedForNurseModel ? -0.42 : -0.72, 0.16);
@@ -4039,9 +4246,15 @@ function playerAttackUpdate(dt) {
     r.kneeR.rotation.x = lerp(r.kneeR.rotation.x, -0.24, 0.14);
   } else if (t < hitAt + hitWindow) {
     const strike = Math.min(1, (t - hitAt) / hitWindow);
-    arm.rotation.x = lerp(arm.rotation.x, tunedForNurseModel ? (smashHit ? 1.05 : 0.9) : smashHit ? 0.95 : 0.82, 0.55 + strike * 0.2);
-    arm.rotation.z = lerp(arm.rotation.z, -side * 0.12, 0.42);
-    elbow.rotation.x = lerp(elbow.rotation.x, -0.28, 0.4);
+    const strikeAngle = weaponStyle === 'thrust'
+      ? 1.28
+      : weaponStyle === 'heavy' ? 1.22
+        : weaponStyle === 'clamp' ? 0.55
+          : weaponStyle === 'ember' ? 0.76
+            : tunedForNurseModel ? (smashHit ? 1.05 : 0.9) : smashHit ? 0.95 : 0.82;
+    arm.rotation.x = lerp(arm.rotation.x, strikeAngle, 0.55 + strike * 0.2);
+    arm.rotation.z = lerp(arm.rotation.z, weaponStyle === 'ember' ? side * 0.38 : weaponStyle === 'thrust' ? -side * 0.02 : -side * 0.12, 0.42);
+    elbow.rotation.x = lerp(elbow.rotation.x, weaponStyle === 'clamp' ? -0.78 : weaponStyle === 'thrust' ? -0.12 : -0.28, 0.4);
     supportArm.rotation.x = lerp(supportArm.rotation.x, tunedForNurseModel ? -0.42 : -0.82, 0.28);
     supportElbow.rotation.x = lerp(supportElbow.rotation.x, tunedForNurseModel ? -0.42 : -0.55, 0.28);
     r.upper.rotation.y = lerp(r.upper.rotation.y, -side * 0.4, 0.42);
@@ -4092,19 +4305,21 @@ function equippedSwing() {
 
 function doPlayerHit(step) {
   const f = playerForward();
-  const w = equippedSwing();
+  const baseWeapon = equippedSwing();
+  const finisher = step === 2 && baseWeapon?.finisher ? baseWeapon.finisher : null;
+  const w = baseWeapon ? { ...baseWeapon, ...(finisher || {}) } : null;
   const dirtyGrab = pushables.grabbed && !pushables.grabbed.removed ? pushables.grabbed : null;
   const heavy = step === 2;
   const rageSmash = heavy && !w && player.rage >= 100;
-  const range = (w ? w.range : 2.35) + (rageSmash ? 0.35 : 0) + (dirtyGrab ? dirtyGrab.def.hitRadius + 0.55 : 0);
-  const arc = w ? w.arc : (rageSmash ? 1.4 : 1.15);
+  const range = (baseWeapon ? baseWeapon.range + (finisher?.rangeBonus || 0) : 2.35) + (rageSmash ? 0.35 : 0) + (dirtyGrab ? dirtyGrab.def.hitRadius + 0.55 : 0);
+  const arc = baseWeapon ? baseWeapon.arc + (finisher?.arcBonus || 0) : (rageSmash ? 1.4 : 1.15);
   const kind = (w || heavy) ? 'metal' : 'fist';
   // 连击越高伤害越高，鼓励不断手
   const comboScale = 1 + Math.min(0.4, Math.max(0, player.combo - 1) * 0.04);
-  const baseDmg = w ? w.damage * (heavy ? 1.25 : 1) : STEP_DMG[step];
+  const baseDmg = baseWeapon ? baseWeapon.damage * (heavy ? (finisher?.damageScale || 1.25) : 1) : STEP_DMG[step];
   const ramMul = dirtyGrab ? dirtyGrab.def.ramDamage / 22 : 1;
   const dmg = Math.round((rageSmash ? 52 : baseDmg) * comboScale * ramMul);
-  const knock = (w ? w.knockback : STEP_KNOCK[step]) * (rageSmash ? 1.15 : 1) + (dirtyGrab ? dirtyGrab.def.ramKnock * 0.45 : 0);
+  const knock = (baseWeapon ? baseWeapon.knockback * (heavy ? (finisher?.knockbackScale || 1) : 1) : STEP_KNOCK[step]) * (rageSmash ? 1.15 : 1) + (dirtyGrab ? dirtyGrab.def.ramKnock * 0.45 : 0);
   let hitAny = false;
   let soundTarget = null;
   for (const e of enemies) {
@@ -4155,6 +4370,7 @@ function doPlayerHit(step) {
       ui.rageHint.classList.remove('show');
       centerPopup('灭火器重击！', 'rage', 900);
     }
+    if (finisher?.label) centerPopup(finisher.label, 'gold', 820);
     if (player.combo >= 2) centerPopup(`连击 × ${player.combo}`, 'small', 700);
   } else {
     AudioSys.noise(0.06, 0.05, 1200);
@@ -6323,6 +6539,7 @@ function loop() {
 
   if (game.state === 'playing') {
     if (game.hitStop > 0) { game.hitStop -= rawDt; dt = 0; }
+    if (weaponWheelOpen) dt = 0;
     game.time += dt;
     sandboxIncidentT = Math.max(0, sandboxIncidentT - dt);
     updateWorldEvents(dt);
@@ -6611,6 +6828,7 @@ if (new URLSearchParams(window.location.search).get('test') === '1') {
 
 initPlayer();
 initLoadout();
+setupWeaponSelectionUI();
 setupStoryUI();
 setupTouchUI();
 setupStartScreen();
