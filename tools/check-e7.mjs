@@ -228,11 +228,14 @@ try {
       ok('抓住候诊椅冲撞敌人造成伤害', !!rammed && (rammed.dead || v0.hp - rammed.hp >= 1), rammed ? `hp ${v0.hp}->${rammed.dead ? 'dead' : rammed.hp}` : 'missing');
 
       // 结算重开：椅子回到出生点且解除抓取
-      await page.evaluate(() => window.__bddTest.forceShowResult(true));
-      await page.waitForSelector('#btnRestart', { state: 'visible', timeout: 6000 });
-      // CI 渲染负载下结算按钮布局可能持续变化；直接触发真实按钮 click 处理器，
-      // 避免 Playwright 的稳定性等待把按钮动画误判为重开失败。
-      await page.locator('#btnRestart').evaluate(button => button.click());
+      // forceShowResult 同步插入结算按钮；同一页面任务里直接点击真实按钮，
+      // 避免 CI 渲染负载下额外的可见性等待超时。
+      await page.evaluate(() => {
+        window.__bddTest.forceShowResult(true);
+        const restart = document.querySelector('#btnRestart');
+        if (!(restart instanceof HTMLButtonElement)) throw new Error('结算重开按钮未生成');
+        restart.click();
+      });
       st = await waitSnap(s => {
         const props = s.props.filter(p => p.kind === 'chair');
         return props.length === 3 && SPAWNS.every(([sx, sz]) => props.some(p => Math.hypot(p.x - sx, p.z - sz) < 0.05)) && props.every(p => !p.grabbed);

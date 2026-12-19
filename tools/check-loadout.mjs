@@ -47,7 +47,7 @@ const wiring = [
   ['重开重置随身栏', mainSrc.includes('resetLoadout();')],
   ['装备栏 HUD 显示槽位/次数/切换提示', mainSrc.includes('`🎒 [${selectedCarrySlot + 1}] ${item.def.name}') && mainSrc.includes('1-9/Tab 切换')],
   ['超大针筒造型与武器特效', mainSrc.includes("case 'giant_syringe':") && mainSrc.includes('giant_syringe:{')],
-  ['开始界面操作说明', htmlSrc.includes('切换随身武器') && htmlSrc.includes('超大针筒')],
+  ['开始界面操作说明', htmlSrc.includes('按住 Tab') && htmlSrc.includes('滚轮') && htmlSrc.includes('超大针筒')],
 ];
 for (const [name, pass] of wiring) ok('接线：' + name, pass);
 
