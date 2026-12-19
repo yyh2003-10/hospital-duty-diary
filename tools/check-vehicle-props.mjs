@@ -217,21 +217,24 @@ try {
     await page.keyboard.press('KeyF');
     st = await waitSnap(page, s => s.props.every(p => !p.grabbed), 2500);
     ok('再按 F 松开设备', st.props.every(p => !p.grabbed));
-    const releasedPos = st.props.find(p => p.id === cart.id);
-    const beforeBack = st.player;
-    await page.keyboard.down('KeyS');
-    for (let i = 0; i < 40; i++) {
-      await page.waitForTimeout(200);
+    // 等待残余惯性滑行结束：滑动是松手设计的一部分，不能当成“跟随玩家”
+    let releasedPos = st.props.find(p => p.id === cart.id);
+    for (let i = 0; i < 30; i++) {
       st = await snap(page);
-      if (Math.hypot(st.player.x - beforeBack.x, st.player.z - beforeBack.z) > 0.5) break;
+      releasedPos = st.props.find(p => p.id === cart.id);
+      if (!releasedPos || (releasedPos.speed || 0) < 0.06) break;
+      await page.waitForTimeout(120);
     }
-    await page.keyboard.up('KeyS');
-    await page.waitForTimeout(250);
+    // 用测试钩子把玩家移开，再看设备是否留在原位：
+    // 之前用「按 S 后退」依赖相机朝向与敌人刷新位置，在慢帧率环境下可能正好倒退
+    // 撞上设备把它推走，使跟随距离判定偶发失败。
+    await page.evaluate(({ x, z }) => { window.__bddTest.setPlayer(x, z, 0); }, { x: releasedPos.x + 4, z: releasedPos.z + 4 });
+    await page.waitForTimeout(400);
     st = await snap(page);
     const afterRelease = st.props.find(p => p.id === cart.id);
     const distAfterRelease = Math.hypot(afterRelease.x - st.player.x, afterRelease.z - st.player.z);
     const slid = Math.hypot(afterRelease.x - releasedPos.x, afterRelease.z - releasedPos.z);
-    ok('松开后设备不再跟随玩家', afterRelease.grabbed === false && distAfterRelease > 1.4 && slid < 3 && st.player.equipped === null, `dist=${distAfterRelease.toFixed(2)} slid=${slid.toFixed(2)}`);
+    ok('松开后设备不再跟随玩家', afterRelease.grabbed === false && distAfterRelease > 1.4 && slid < 1.2 && (afterRelease.speed || 0) < 0.2 && st.player.equipped === null, `dist=${distAfterRelease.toFixed(2)} slid=${slid.toFixed(2)}`);
     ok('全程无页面错误 / 控制台错误', errors.length === 0 && consoleErrors.length === 0, [...errors, ...consoleErrors].join(' | ').slice(0, 240));
     await browser.close();
   }
